@@ -1,0 +1,34 @@
+stol5-data.json
+stol5-data.json.tmp
+stol5-users.json
+stol5-users.json.tmp
+
+# Runtime and local environment files
+*.tmp
+*.swp
+*.swo
+.env
+.env.*
+!.env.example
+
+# Logs, backups and generated application state
+*.log
+*.bak
+*.backup
+backups/
+logs/
+
+# Dependencies and browser automation artifacts
+node_modules/
+.playwright-cli/
+playwright-report/
+test-results/
+playwright-artifacts/
+ms-playwright/
+
+# Temporary screenshots and test output
+screenshots/
+test-output/
+tmp/
+temp/
+coverage/

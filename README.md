@@ -1,0 +1,126 @@
+# Стол 5 · Demo tiếng Nga V10A
+
+Đây là bản demo độc lập với FairShare. Không cần cài thư viện hay kết nối kassa/terminal thật. V8A yêu cầu đăng nhập tài khoản demo cục bộ.
+
+## Mở trên Windows
+1. Giải nén `Stol5-Demo-V10A.zip` rồi mở thư mục `stol5-v10a` trong PowerShell. Cần Node.js 22 trở lên.
+2. Bấm đúp `Mo-demo-Windows.cmd` hoặc chạy `node server.mjs`.
+3. Mở http://localhost:3000. Mở thêm tab http://localhost:3000/#kitchen (bếp) và http://localhost:3000/#cash (quầy). Mở **История** để xem các đơn đã đóng. Các tab dùng chung dữ liệu.
+4. Muốn dừng: Ctrl+C. V4–V7 lưu bàn, đơn và hoàn tiền demo vào `stol5-data.json` cạnh mã nguồn. Giữ file này khi cập nhật, chỉ chạy một server demo trên cùng file. V3 không lưu đơn khi tắt máy chủ nên không có dữ liệu cũ để nhập.
+
+## V8A Nordic Blue
+- Nav desktop bên trái, nav mobile dưới đáy, màn tổng quan bàn Зал và màn gọi món Заказы. Có nút chuyển nhanh đến Касса.
+- Những nghiệp vụ V7 tiếp theo được ghi trong V7-ROADMAP.md; chưa triển khai ở V7A.
+
+## V8A – chủ quán và nhân viên
+- Lần đầu mở trên chính máy chạy server qua 127.0.0.1, tạo tài khoản chủ quán: tên, login latin (ví dụ owner), mật khẩu tự đặt từ 8 ký tự. Không có mật khẩu mặc định. Phiên hết hạn sau 12 giờ hoặc server restart; vào lại bằng tài khoản đã tạo.
+- Admin → Меню: thêm/sửa món, tên Nga–Việt, danh mục và biến thể/giá; Стоп-лист ngừng bán. Đơn đã gọi giữ giá ban đầu.
+- Admin → Сотрудники: tạo nhân viên, chọn vai trò (manager/cashier/waiter), quyền hoàn tiền mặc định cho phép, đặt lại mật khẩu/vô hiệu hóa tài khoản. Chỉ chủ sửa menu và nhân viên; chủ/manager quản lý bàn. Người phục vụ và thu ngân đều có thể hoàn tiền nếu được cấp quyền, kèm tên người thao tác.
+- stol5-users.json giữ mật khẩu băm có salt, không đưa vào ZIP hay chia sẻ. Không đổi/xóa file khi cập nhật. Bản này chưa dùng cho hệ thống thật; không mở cổng Internet. Dùng localhost để test, không coi HTTP LAN là bảo mật sản xuất.
+- Offline: Node server cục bộ không cần truy cập Internet khi chạy nghiệp vụ demo. Nếu máy chủ/Wi-Fi ngắt, trình duyệt chưa có hàng đợi lưu đệm; mô hình này chưa phải PWA offline hoàn chỉnh.
+
+## V7I: lịch sử bán hàng không trộn Yandex
+- Bấm Готов sẽ trở về Касса. Phiếu Yandex chỉ xem ở Кухня → Архив. Dữ liệu nội bộ vẫn giữ để chống nhập lại và đối soát nhưng không hiện ở История bán hàng.
+
+## V7H: Yandex chỉ xử lý đóng gói
+- Nhập mã đơn → gửi bếp → Kасса / К сборке → Готов. Phiếu bếp vào archive, đơn không hiển thị trong lịch sử bán hàng. Không có bước chọn món thanh toán, không tự xác nhận tiền hoặc tạo чек. Nhân viên tự bấm готов trong ứng dụng Yandex riêng. Tổng giá menu chỉ để tham khảo, không phải tiền thu tại quầy.
+
+## V7G: form riêng Yandex
+- Form Nordic Blue cho tạo đơn giao hàng; nhập mã, kiểm tra trùng, báo lỗi trong form. Không dùng hộp prompt/confirm hệ thống cho Yandex.
+
+## V7F: tên Việt dưới tên Nga
+- 85 món, 130 biến thể đều có tên Việt trong menu-vi.mjs. Tìm kiếm tiếng Việt có dấu/không dấu. Phiếu bếp, đơn, kassa và lịch sử có dòng tiếng Việt nhỏ. Không đổi SKU hay giá; ghi chú tự do không tự dịch. Tên Việt cần quán rà lại cách gọi thực tế trước pilot.
+
+## V7E: ghi chú đúng số suất
+- Примечание → chọn số suất cần ghi chú (mặc định 1), nhập nội dung không cần ghi số vào chữ. Вcе áp dụng tất cả. Phiếu bếp gộp tổng số suất và ghi phía dưới số suất ngoại lệ (ví dụ ×7, 1 порция — без лука).
+- Nếu có yêu cầu khác nhau hoặc loại phục vụ khác nhau, chọn riêng từng suất để không gắn nhầm ghi chú. Không sửa dữ liệu đã gửi.
+
+## V7D: giảm thao tác
+- Đơn đang gọi → **Весь заказ / В зале / С собой**: một lần bấm cho mọi món chưa gửi và mặc định cho món thêm tiếp. Không sửa phiếu đã gửi bếp.
+- **Примечание** mở một ô ghi chú chung với số lượng chọn trước cho các suất chưa gửi cùng món/cùng biến thể. Nếu cần ghi riêng cho từng suất thì chọn **Разные комментарии по порциям**. Ghi chú khác nhau đang tồn tại được bảo toàn khi mở lại.
+- **Кухня**: mỗi lượt khách là một thẻ, các nhóm ăn tại quán/mang về và các lần gọi thêm được đặt bên trong. In một lượt gọi món ra một phiếu có các nhóm. In lại một lượt gọi thêm chỉ in bản sao, không thay đổi đơn. Legacy không có ID đơn được hiển thị riêng thay vì ghép theo số bàn sai.
+
+## Luồng V7B
+- Зал → ＋ Заказ Яндекс Еда: nhập mã đơn bên ngoài, chọn món, gửi phiếu ghi rõ Yandex và С СОБОЙ. Không chiếm bàn vật lý. Касса chỉ ghi nhận hoàn thành đóng gói, không thu tiền lại, không hoàn tiền Yandex qua POS.
+- Заказы → В зале / С собой: chọn mặc định cho món mới; từng suất nháp có nút đổi hình thức. Gửi bếp ghi hai nhóm chung mã đơn, hiển thị/in chung một phiếu cho lượt gửi. Không thay đổi suất đã gửi.
+- Кухня → Открытые/Архив: dựa vào việc đơn còn mở hay đã thanh toán hết, không phải trạng thái nấu. Phiếu cũ không liên kết được với đơn mở được ghi vào kho lịch sử, không cấp số cũ giả. Tìm theo bàn/đơn/phiếu/ngày; phiếu mở sắp cũ đến mới, lịch sử mới đến cũ. Giờ Moscow, số đơn và số phiếu độc lập, tăng dần từng ngày và lưu qua restart.
+- История → chọn đơn → Оплаты → Повторная печать: in bản sao чек mô phỏng từng giao dịch đã thanh toán, có ngày/giờ, loại phục vụ, số đơn; không tạo giao dịch mới. Nếu receipt cache cũ không còn thì lấy dữ liệu gốc từ đơn đã đóng. Chưa kết nối máy in/kassa thật, in nhiều phiếu qua dialog trình duyệt (ngắt trang); cần thử với máy in bếp.
+- V7B không giới hạn 100 phiếu mới trong bộ lưu demo; lưu lâu trên file JSON cục bộ, chưa phải lưu trữ production.
+## Menu thực tế
+- `menu.mjs`: 85 mục, 130 lựa chọn tính giá từ bốn ảnh: súp, wok, bún/mì, cơm, salad, đồ uống và 20 set trưa. Giờ trưa 10:00–16:00 được hiển thị, không tự khóa ngoài giờ trong bản demo.
+- Chỉ hiện một nhóm khi duyệt; tìm kiếm qua tất cả nhóm. Món có biến thể yêu cầu chọn đúng cỡ hoặc loại trước khi thêm. Giá và tên biến thể đi theo từng suất vào phiếu bếp, quầy và lịch sử. Đơn đã nhập ở V4/V5 giữ nguyên.
+- Thành phần món là mô tả rút gọn từ ảnh, không phải bảng thông tin dị ứng; đối chiếu lại với quán trước khi dùng thực tế. Không thêm món không có trong bốn ảnh.
+- Tham khảo bố cục POS: [Lightspeed](https://o-series-support.lightspeedhq.com/hc/en-us/articles/31329344176283-Processing-a-sale) và [Square](https://squareup.com/help/us/en/article/6424-create-menus-with-square-for-restaurants).
+
+## Thử quy trình
+- **Зал**: bấm **Выбрать** để đổi bàn hoặc tìm theo số; vào **Настроить** để thêm bàn hoặc xóa bàn trống. Sau đó dùng **Поиск по всему меню** để tìm tên, thành phần hoặc biến thể ở mọi nhóm. Chọn bàn 5, mở **Фо бо** và chọn **600 мл · 550 ₽** hoặc **1000 мл · 650 ₽**; nút **+** ở đơn sẽ thêm đúng cỡ đó. Bấm **Добавить примечание** để ghi riêng từng suất (ví dụ «Без лука» hoặc «Поострее»). Ghi chú đi theo món lên phiếu bếp. **−** chỉ giảm món chưa gửi; sau khi gửi vẫn có thể gọi thêm bằng menu. Bấm **Печать на кухню**: trình duyệt mở hộp thoại in phiếu gồm số bàn, tên món, số lượng, không có giá. Chỉ món mới vào phiếu này. Có thể chọn lưu PDF thay cho máy in.
+- **Кухня**: tab bếp chỉ là danh sách phiếu để in lại; bếp không cần thao tác để bàn được tính tiền. Hộp thoại không xác nhận máy đã in thành công; nếu hủy, lấy lại phiếu trong **Кухня**.
+- **Касса**: tích một suất phở, bấm **Картой** hoặc **СБП / QR**. Terminal demo hiện số tiền của suất đã chọn. Dùng **Подтвердить (демо)** để gạch đúng một suất; hoặc **Отклонить (демо)** để mở lại suất. Trả hết các suất của bàn thì bàn tự về **Свободен**, miễn không còn món nháp. Không cần nút kết thúc hay xác nhận từ bếp.
+- **Thanh toán nhanh:** chọn **Выбрать всё** để lấy mọi suất đã gửi bếp và chưa trả tiền, hoặc **Снять выбор** để bỏ chọn (không xóa món). Chọn **Наличными**, nhập số rúp nhận được hoặc bấm **Без сдачи** nếu khách trả đúng. Demo hiện **Сдача** và chỉ cho xác nhận khi đủ tiền.
+- **История**: mở một đơn đã đóng để xem món, ghi chú từng suất, các lượt thanh toán và các khoản đã hoàn. Chọn **Оформить возврат (демо)**, tích một suất hoặc chọn tất cả các suất chưa hoàn, ghi lý do và xác nhận. Lần hoàn xuất hiện trong lịch sử mà không mở lại bàn; mỗi suất chỉ được hoàn một lần. Xóa bàn trống không xóa đơn cũ.
+- Phiếu demo vẫn xem/in lại được sau khi bàn về trống. Máy chủ giữ phiếu bếp và phiếu thanh toán được tạo từ V7B; dữ liệu cũ không thể khôi phục nếu đã bị giới hạn 100 phiếu ở bản trước.
+- Kiểm thử tự động: `node --test smoke.test.mjs`.
+
+### Thử từ điện thoại (tùy chọn)
+Chỉ làm trên mạng riêng tin cậy, với dữ liệu giả. Dừng server cũ. Trong PowerShell chạy `$env:HOST='0.0.0.0'; node server.mjs`. Mở `http://IP-LAN-của-máy-tính:3000` trên thiết bị cùng Wi-Fi. Windows Firewall có thể cần cho phép mạng Private. Chương trình chưa có đăng nhập; không mở port ra Internet, không dùng cho đơn thật.
+
+### Mã nguồn
+- `public/`: giao diện và tương tác trên trình duyệt.
+- `desk.mjs`: trạng thái bàn, món, lượt gửi bếp, giao dịch demo. Mỗi suất có ID riêng; tiền lưu bằng kopeck.
+- `server.mjs`: server Node, lưu dữ liệu demo cục bộ. Bước tích hợp sau cần biết phần mềm quán và terminal; không nhúng khóa API vào trình duyệt. Cần thêm phân quyền, lưu trữ và sao lưu cấp sản xuất, phục hồi giao dịch chưa rõ kết quả, kết nối POS/terminal và phát hành чек thật trước khi dùng thực tế.
+
+## V8B — отдельная касса, управление и смены
+- После входа владелец видит отдельное управление (Отчёты, Меню, Сотрудники, История). Кнопка в шапке открывает рабочее место кассира отдельно; у сотрудников этой кнопки нет. Кассир и менеджер видят Отчёт в рабочем месте; официанту отчёт недоступен.
+- Откройте смену через Отчёт, указав размен. Для совместимости первая оплата без открытой смены создаёт смену с нулевым разменом. После закрытия новой сменой нужно явно открыть кассу.
+- Оплаты, возвраты и наличные расходы записываются с временем и сотрудником. Отчёт показывает разбивку наличные/карта/СБП/перевод, возвраты, продажи за вычетом возвратов, расходы и расчётный остаток. При закрытии введите фактический остаток, поясните разницу. Закрытые отчёты неизменны и доступны для повторной печати. Продажи прежних версий остаются в истории, не приписываются новой смене.
+- Перевод — запись на сверку, не подтверждение банка. Позиции блокируются от повторной оплаты, остальные можно оплатить. Только владелец подтверждает поступление или отклоняет запись. Не подтверждённый перевод не включается в выручку. Если подтверждение позже закрытия смены, оно записывается в новую открытую смену; исходный отчёт сохраняет сумму на сверке.
+- Внутренний отчёт — не фискальный Z-отчёт. Все оплаты, возвраты и чеки остаются демонстрационными. Реальная интеграция ККТ/терминала/банка не реализована.
+
+## V8C — аналитика владельца и мобильное управление
+- В разделе владельца «Отчёты» выбираются сегодня, последние 7 дней, текущий месяц. Сравнение: вчера, предшествующие 7 дней, предыдущий месяц до соответствующего числа. Текущий день может быть неполным. Границы дат — Москва.
+- Данные берутся из оплаченных чеков (включая прошлые версии), возвратов по дате возврата и зарегистрированных кассовых расходов. Не учитываются Яндекс и переводы до подтверждения. Не дублируются операции из журнала смен. Показатель после расходов — не прибыль.
+- Карточки выручки, возвратов, расходов, числа чеков, среднего чека, порций, сравнения периодов, динамика, разбивка по способам оплаты; топ и редкие продажи по количеству порций, активные блюда с нулевыми продажами.
+- Данные аналитики возвращаются API только владельцу. «Смены» у владельца — для просмотра и сверки переводов; кассир/менеджер на рабочем месте самостоятельно открывает и закрывает смену. Баннер открытия виден на рабочем месте, когда смена закрыта.
+- В меню категории представлены компактной полосой, не нативным выпадающим списком. В редакторе цены видны сразу; переводы названий вариантов, доступность, описание и подкатегория раскрываются при необходимости.
+
+## V8D — персонал, табель и нижняя навигация
+- В рабочем месте сотрудник нажимает «Моя смена → Начать / Завершить»; время фиксируется сервером. Это не кассовая смена и не связано с открытием/закрытием кассы.
+- Владелец в «Смены» видит работающих сегодня, график, фактическое время и месячный табель по каждому сотруднику. Можно создать план отдельно, либо ввести фактические часы вручную (в том числе поваров без аккаунта), выбрать существующий аккаунт, исправить часы с обязательной причиной. Записи одного человека одного типа не могут пересекаться. Плановые часы отдельно, открытые смены не начисляются. Перерывы, часовые ставки и расчёт зарплаты не реализованы.
+- Сотрудник видит собственные записи, только владелец видит общий табель и может его редактировать. Переключение «Касса / Управление» доступно только владельцу; сервер проверяет права вне зависимости от интерфейса.
+- Новые позиции сохраняют принявшего заказ, кухонные талоны — отправившего, чеки — кассира/подтвердившего операцию; в старых данных отсутствующий автор не восстанавливается искусственно.
+- Нижняя навигация администратора закреплена, на телефоне полноширинная с иконками. Визуальный просмотр на реальном телефоне остаётся за пользователем.
+
+## V9A — перенос, объединение, отмена
+- В текущем заказе обычного стола: «Действия с заказом». Перенос в свободный стол сохраняет номер заказа, позиции и предыдущие оплаты; нельзя переносить при ожидающей оплате. Объединение с занятым столом доступно до оплаты обоих заказов, сохраняет историю номеров и кухонных талонов. Яндекс не участвует.
+- Для отмены отправленной неоплаченной порции выберите нужные позиции и укажите причину. Оплаченные/ожидающие подтверждения позиции не отменяются. Отмена не является возвратом и не создаёт чек или выручку. Если ничего не остаётся, стол освобождается. Если оставшиеся позиции оплачены, заказ закрывается с уже существующими оплатами.
+- При изменениях ранее отправленных блюд создаётся отдельный кухонный талон-уведомление в той же карточке заказа: перенос/объединение/отмена. Печать — через браузер. Сохраняются сотрудник, время, причина, исходный стол/номер и действия в истории. При перепечатке исходного талона виден исходный стол и текущий стол при переносе.
+- Оплата и печать по-прежнему демонстрационные. Скидки, разделение заказов, интеграция ККТ/терминала и офлайн-синхронизация — следующие этапы.
+
+## V9B — Giảm giá
+- Касса: gửi các món vào bếp trước. Chọn các suất cần giảm giá rồi bấm **Скидка на выбранные**; bấm **Скидка на весь заказ** khi toàn bộ đơn đã gửi bếp và chưa thanh toán.
+- **Студент 15%**, **День рождения 10%** là mặc định. Chủ quán → Управление → Отчёты → Настройка скидок để đổi các mức và thêm mức **Сотрудник** (0% ẩn phím nhanh). Hoặc nhập 0–100% và lý do. 0% bỏ giảm giá, không cộng dồn ưu đãi. Món gọi thêm sau không tự được giảm; áp dụng lại trước lần thanh toán đầu hoặc chọn các suất mới.
+- Tổng giảm được làm tròn theo kopeck trên tổng giá gốc của phạm vi chọn, phân bổ theo phần lẻ lớn nhất. Giá gốc, giá thực thu, tỷ lệ, lý do, người thực hiện và thời điểm được lưu. Thu từng suất/hoàn tiền theo giá thực thu, không tính lại suất đã thanh toán; không sửa giảm giá khi có giao dịch đang chờ. Hóa đơn 0 ₽ chỉ có thể kết thúc trong luồng tiền mặt demo với số tiền 0, không giả lập thu thẻ/QR/transfer.
+- Phiếu demo hiển thị giá trước giảm, sau giảm, tổng giảm; báo cáo chủ có tổng giảm đã áp dụng trên các suất đã thanh toán, hoàn tiền vẫn tách riêng. Bếp không bị đổi phiếu khi chỉ giảm giá.
+- Góc trên có nhãn V9B; kiểm tra chính xác máy chủ bằng GET http://127.0.0.1:3002/api/version (build V9B, apiRevision 21). Giữ stol5-data.json và stol5-users.json khi cập nhật, không chạy đồng thời hai server cùng file.
+- Đây là demo: chưa kết nối máy thanh toán/фискальный регистратор. Bước tiếp: tách đơn vật lý, kiểm thử offline/thiết bị thực tế.
+
+## V9C — điều chỉnh theo phản hồi thực tế
+- Кухня → Открытые / Архив: danh sách gọn một dòng theo đơn, có số đơn, thời gian, số suất, số phiếu, kiểu phục vụ và cảnh báo thay đổi/hủy. Chọn dòng để xem đầy đủ nhóm ăn tại quán/mang về, tên Nga–Việt, ghi chú, dồn các lần gọi thêm và từng nút in lại. Không thay đổi logic in phiếu.
+- Касса: nút **% Скидка** luôn nhìn thấy với bàn thường, kể cả khi chưa chọn món. Chọn **На весь заказ** hoặc **На отдельные блюда** rồi chọn suất ngay trong form (không cần chọn ở ngoài). Điều kiện thanh toán/giá và lịch sử như V9B; toàn bill phải gửi hết món trước khi áp dụng giảm giá và chưa thanh toán.
+- Заказы → Действия с заказом → Отменить отправленные блюда: **Выбрать всё / Снять выбор**, đếm số suất; chỉ cho hủy các suất gửi bếp chưa thu tiền; lý do bắt buộc. Hủy xong vẫn tạo phiếu riêng cho bếp.
+- Управление → Отчёты: nhập С даты và По дату (trùng nhau để xem một ngày), **Показать**. Tối đa 366 ngày, không vượt ngày hiện tại; doanh thu theo ngày thanh toán, hoàn và chi theo lúc phát sinh, so sánh giai đoạn liền trước có cùng số ngày. Mốc ngày giờ Moscow. Các kỳ nhanh vẫn nguyên. Смены/Отчёт → Закрытые смены có lọc ngày đóng ca và luôn giữ ca đang mở.
+- Kiểm tra bản chạy: V9C ở header và GET /api/version trả V9C, apiRevision 22. Không thay đổi dữ liệu cũ.
+
+## V9D — chỉnh hoặc bỏ giảm giá
+- Sau khi áp dụng giảm giá trên bàn, Касса hiện **Скидка применена → Изменить / снять**. Bấm vào sẽ chọn sẵn các suất chưa thanh toán đang giảm; chọn lại suất nếu cần.
+- Sửa tỷ lệ ở **Новый размер скидки, %** rồi **Сохранить скидку**. Giữ lý do cũ nếu đồng nhất. Bấm **Снять скидку** rồi **Подтвердить снятие скидки** để về đúng giá gốc. Tỷ lệ mới không cộng dồn với tỷ lệ trước.
+- So sánh bản giá từng suất khi lưu, không bị chặn chỉ vì bàn khác thay đổi. Suất đã thu tiền hoặc đang giao dịch không bị chỉnh; чек đã thu và lịch sử giữ nguyên.
+- Header và /api/version: V9D, apiRevision 23. Giữ dữ liệu cũ.
+
+## V10A — Nordic Blue: bố cục tinh gọn
+- Tham khảo KiotViet touchscreen: https://www.kiotviet.vn/ung-dung-kiotviet-cafe-nha-hang-touchscreen/ ; Lightspeed POS: https://o-series-support.lightspeedhq.com/hc/en-us/articles/31329344176283-Processing-a-sale ; iikoWaiter: https://store.iiko.ru/iikowaiter . Học cách tổ chức vùng chức năng và luồng thao tác, không sao chép nhận diện.
+- Desktop: thực đơn và đơn hàng nằm riêng trong hai vùng cuộn; tổng và nút gửi bếp/tính tiền luôn ở cuối khung đơn; trạng thái mới/đã gửi gom theo nhóm. Tìm kiếm và danh mục ở đầu menu.
+- Mobile/tablet nhỏ: hai tab Меню / Заказ và Позиции / Расчёт, thanh điều hướng dưới. Không cần cuộn qua toàn bộ menu để đến đơn. Các nút ghi chú, cách phục vụ, chuyển/gộp/hủy, giảm giá được giữ. Chọn mang về cả đơn vẫn áp dụng cho món gọi thêm sau.
+- Зал: lọc tất cả/trống/đang dùng, đơn Yandex riêng. Касса: suất đã thu và чек cũ thu gọn; giảm giá/sửa giảm giá vẫn nổi bật; cách thanh toán dạng 2×2.
+- Admin: bốn số liệu chính trước, biểu đồ và top món; các số liệu phụ và món ít bán mở khi cần. Chọn ngày và các kỳ nhanh giữ nguyên; ca làm và ca tiền tách biệt, thanh điều hướng dưới như bản cũ.
+- Mã style màn hình riêng public/polish.css; print stylesheet cũ được giữ. Server V10A/apiRevision 24. Chạy node --test smoke.test.mjs. 37 kiểm thử tự động đạt; trình duyệt kiểm tra trực quan localhost chưa kết nối được, chưa xác minh bố cục trên thiết bị thật.
