@@ -361,3 +361,12 @@ dialog .dialog-head .small{flex:none;min-height:34px}
 @media screen and (max-width:760px){
  .mobile-order-order .order-side .order-footer{position:sticky;bottom:calc(61px + env(safe-area-inset-bottom));z-index:3;box-shadow:0 -4px 14px #253c5210;border-radius:0 0 11px 11px}
 }
+
+/* Physical split: compact financial preview, locked settled portions. */
+@media screen {
+ .split-preview{display:grid;gap:6px;margin:12px 0;padding:10px;border:1px solid var(--line);border-radius:9px;background:#f6f8fc;font-size:12px}
+ .split-preview>div{display:flex;justify-content:space-between;align-items:baseline;gap:8px;flex-wrap:wrap}
+ .split-preview b{white-space:nowrap;margin-left:auto}
+ #admin-dialog .split-locked{background:#f2f5f7;color:var(--muted)}
+ #admin-dialog .split-locked input{opacity:.55}
+}

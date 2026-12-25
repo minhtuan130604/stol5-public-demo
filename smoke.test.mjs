@@ -221,7 +221,7 @@ test('cash payment by HTTP: 5 480 ₽ plus change, previous V4 persistence and m
  await act('cash-pay',{ids:ids.slice(1),received:600000},409);
  await act('finish',{id:pending.id,status:'declined'});
  const paid=await act('cash-pay',{ids,received:600000});
- assert.equal(paid.apiRevision,24);assert.equal(paid.receipts[0].amount,548000);assert.equal(paid.receipts[0].change,52000);
+ assert.equal(paid.apiRevision,25);assert.equal(paid.receipts[0].amount,548000);assert.equal(paid.receipts[0].change,52000);
  assert.equal(table().items.length,0);assert.equal(paid.orders[0].payments[0].received,600000);
  await act('cash-pay',{ids,received:600000},409);
  const refund=await act('refund',{id:paid.orders[0].id,ids:[ids[0]],reason:'Ошибка'});
@@ -630,7 +630,7 @@ test('discount settings and action authorization, version endpoint and server va
   const response=await fetch(base+path,{method:body?'POST':'GET',headers:{...(body?{'Content-Type':'application/json'}:{}),...(cookie?{Cookie:cookie}:{})},...(body?{body:JSON.stringify(body)}:{})});
   const data=await response.json();assert.equal(response.status,status,data.error);return {data,cookie:response.headers.get('set-cookie')?.split(';')[0]};
  };
- assert.deepEqual((await call('/api/version')).data,{build:'V10A',apiRevision:24});
+ assert.deepEqual((await call('/api/version')).data,{build:'V11A',apiRevision:25});
  const owner=(await call('/api/setup',{name:'Owner',login:'owner',password:'owner-secret-123'})).cookie;
  await call('/api/users',{action:'add',name:'Cashier',login:'cashier',password:'cashier-secret-123',role:'cashier',refund:true},owner);
  const cashier=(await call('/api/login',{login:'cashier',password:'cashier-secret-123'})).cookie;
@@ -848,7 +848,7 @@ test('V10A workspace: mobile tabs, compact order panel, hall filters, and button
 test('V10A stylesheet served separately, print styling retained and key mobile controls exist', async t=>{
  const server=createServer(newDesk(),{unsafeTestOnly:true}).listen(0,'127.0.0.1');t.after(()=>server.close());await once(server,'listening');
  const base='http://127.0.0.1:'+server.address().port;
- const page=await(await fetch(base+'/')).text();assert.match(page,/polish.css/);assert.match(page,/V10A/);
+ const page=await(await fetch(base+'/')).text();assert.match(page,/polish.css/);assert.match(page,/V11A/);
  const css=await(await fetch(base+'/polish.css')).text();
  assert.match(css,/@media screen and \(max-width:760px\)/);assert.match(css,/mobile-order-menu>\.order-side/);assert.match(css,/mobile-cash-pay>div\.panel/);
  assert.match(css,/order-scroll\{flex:1;overflow:auto/);assert.match(css,/\.cash-discount-shortcut\{display:none\}/);

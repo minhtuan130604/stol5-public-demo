@@ -34,6 +34,7 @@ export function allowed(actor,action){
  if(action==='discount-settings')return actor.role==='owner';
  if(action.startsWith('menu-'))return actor.role==='owner';
  if(action==='table-add'||action==='table-remove')return ['owner','manager'].includes(actor.role);
+ if(action==='physical-split')return ['owner','manager','waiter'].includes(actor.role);
  if(action==='refund')return actor.role==='owner'||actor.refund===true;
  return true;
 }

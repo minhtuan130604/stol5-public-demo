@@ -80,7 +80,7 @@ function showTables(edit){
  tableDialog.showModal();
 }
 function eventRows(events=[]){
- return events.map(e=>e.kind==='discount'?'<div class="line"><span><strong>'+(e.percent?'Скидка '+e.percent+'%':'Скидка отменена')+'</strong><small>'+dateTime(e.at)+' · '+esc(e.actor?.name||'')+'</small><small>'+esc(e.reason)+' · '+e.items.length+' поз.</small></span><b>'+money(e.amount)+'</b></div>':'<div class="line"><span><strong>'+ (e.kind==='cancel'?'Отмена блюд':e.kind==='merge'?'Объединение столов':'Перенос стола')+'</strong><small>'+dateTime(e.at)+' · '+esc(e.actor?.name||'')+'</small>'+(e.kind==='cancel'?'<small>'+esc(e.reason)+'</small>'+e.items.map(i=>'<small>− '+esc(i.name)+' · '+serviceName(i.service)+'</small>').join(''):'<small>'+tableName(e.from)+' → '+tableName(e.to)+'</small>')+'</span>'+(e.kind==='cancel'?'<b>− '+money(sum(e.items))+'</b>':'')+'</div>').join('');
+ return events.map(e=>e.kind==='discount'?'<div class="line"><span><strong>'+(e.percent?'Скидка '+e.percent+'%':'Скидка отменена')+'</strong><small>'+dateTime(e.at)+' · '+esc(e.actor?.name||'')+'</small><small>'+esc(e.reason)+' · '+e.items.length+' поз.</small></span><b>'+money(e.amount)+'</b></div>':'<div class="line"><span><strong>'+ (e.kind==='cancel'?'Отмена блюд':e.kind==='merge'?'Объединение столов':e.kind==='split'?'Разделение заказа':'Перенос стола')+'</strong><small>'+dateTime(e.at)+' · '+esc(e.actor?.name||'')+'</small>'+(e.kind==='cancel'?'<small>'+esc(e.reason)+'</small>'+e.items.map(i=>'<small>− '+esc(i.name)+' · '+serviceName(i.service)+'</small>').join(''):'<small>'+tableName(e.from)+' → '+tableName(e.to)+'</small>')+'</span>'+(e.kind==='cancel'?'<b>− '+money(sum(e.items))+'</b>':'')+'</div>').join('');
 }
 const returned=o=>o.refunds.reduce((n,r)=>n+r.amount,0);
 const orderStatus=o=>o.status==='cancelled'?'Отменён':o.source==='yandex'?(o.fulfillment==='ready'?'Готов · Яндекс':'Архив · Яндекс'):o.refunds.length&&returned(o)===o.amount?'Возвращён':returned(o)>0?'Частичный возврат':'Оплачен';
@@ -192,10 +192,10 @@ function groupedKitchenLines(lines){
 }
 const ticketKey=t=>t.orderId||'legacy-'+t.id;
 const chronological=(a,b)=>a.at-b.at||(a.ticketNumber||0)-(b.ticketNumber||0);
-const noticeTitle=j=>j.kind==='cancel'?'ОТМЕНА БЛЮД':j.kind==='merge'?'ОБЪЕДИНЕНИЕ СТОЛОВ':'ПЕРЕНОС СТОЛА';
+const noticeTitle=j=>j.kind==='cancel'?'ОТМЕНА БЛЮД':j.kind==='merge'?'ОБЪЕДИНЕНИЕ СТОЛОВ':j.kind==='split'?'ПЕРЕМЕЩЕНИЕ ПОРЦИЙ':'ПЕРЕНОС СТОЛА';
 function noticeHtml(j){
  const e=j.notice;
- return '<div class="notice-ticket '+(j.kind==='cancel'?'cancel-notice':'')+'"><strong>'+noticeTitle(j)+'</strong><small>'+ticketNo(j)+' · '+dateTime(j.at)+' · '+esc(e.actor?.name||'')+'</small>'+(j.kind==='cancel'?'<p>'+esc(e.reason)+'</p>'+j.lines.map(l=>'<div class="line"><span>'+esc(l.name)+viLine(l.name,l.nameVi)+'<small>'+serviceName(l.service)+(l.note?' · '+esc(l.note):'')+'</small></span><b>−'+l.qty+'</b></div>').join(''):'<p>'+tableName(e.from)+' → '+tableName(e.to)+'</p>')+'</div>';
+ return '<div class="notice-ticket '+(j.kind==='cancel'?'cancel-notice':'')+'"><strong>'+noticeTitle(j)+'</strong><small>'+ticketNo(j)+' · '+dateTime(j.at)+' · '+esc(e.actor?.name||'')+'</small>'+(j.kind==='cancel'?'<p>'+esc(e.reason)+'</p>'+j.lines.map(l=>'<div class="line"><span>'+esc(l.name)+viLine(l.name,l.nameVi)+'<small>'+serviceName(l.service)+(l.note?' · '+esc(l.note):'')+'</small></span><b>−'+l.qty+'</b></div>').join(''):'<p>'+tableName(e.from)+' → '+tableName(e.to)+'</p>'+(j.kind==='split'?'<small>Не готовить повторно</small>'+j.lines.map(l=>'<div class="line"><span>'+esc(l.name)+viLine(l.name,l.nameVi)+'<small>'+serviceName(l.service)+(l.note?' · '+esc(l.note):'')+'</small></span><b>'+l.qty+'</b></div>').join(''):'') )+'</div>';
 }
 function kitchenDetails(key){
  const jobs=state.tickets.filter(j=>ticketKey(j)===key).sort(chronological);
@@ -216,8 +216,9 @@ function kitchen(){
  const max=Math.max(0,Math.ceil(items.length/12)-1);kitchenPage=Math.min(max,Math.max(0,kitchenPage));
  const feed=items.slice(kitchenPage*12,kitchenPage*12+12).map(({key,jobs})=>{
   const first=jobs[0],last=jobs.at(-1),sent=jobs.filter(j=>!j.kind),notices=jobs.filter(j=>j.kind);
-  const qty=sent.reduce((n,j)=>n+j.lines.reduce((a,l)=>a+l.qty,0),0),canceled=notices.filter(j=>j.kind==='cancel').reduce((n,j)=>n+j.lines.reduce((a,l)=>a+l.qty,0),0);
-  const services=[...new Set(sent.map(j=>j.service))],mode=services.length>1?'В зале / С собой':services[0]==='away'?'С собой':'В зале';
+  const live=state.tables.find(t=>t.orderId===key&&t.items.length),currentSent=live?.items.filter(i=>i.kitchen==='sent');
+  const qty=currentSent?currentSent.length:sent.reduce((n,j)=>n+j.lines.reduce((a,l)=>a+l.qty,0),0),canceled=notices.filter(j=>j.kind==='cancel').reduce((n,j)=>n+j.lines.reduce((a,l)=>a+l.qty,0),0);
+  const services=[...new Set((currentSent??sent).map(j=>j.service))],mode=services.length>1?'В зале / С собой':services[0]==='away'?'С собой':'В зале';
   const label=sent.length?ticketNo(sent[0]):ticketNo(first);
   return btn('<span class="kitchen-row-main"><strong>'+placeName(first)+'</strong><small>'+orderNo(first)+' · '+dateTime(first.at)+' МСК</small><small>'+label+(jobs.length>1?' · '+jobs.length+' тал.':'')+(last.at!==first.at?' · Обновлён '+clock(last.at):'')+'</small></span><span class="history-amount kitchen-row-meta"><strong>'+qty+' поз.</strong><small>'+mode+'</small>'+(notices.length?'<span class="kitchen-alert">'+(canceled?'Отмена: '+canceled+' · ':'')+'Изменения: '+notices.length+'</span>':'')+'</span><span aria-hidden="true">›</span>','kitchen-detail',key,'history-row kitchen-row');
  }).join('');
@@ -564,13 +565,18 @@ function orderActions(mode='choose'){
  const t=state.tables.find(x=>x.id===table);
  if(!t?.items.length||t.id<=0||busy)return;
  const pending=t.sales.some(x=>x.status==='pending'),paid=t.sales.some(x=>x.status==='paid');
- const title=mode==='choose'?'Действия с заказом':mode==='move'?'Перенести заказ':mode==='merge'?'Объединить столы':'Отменить блюда';
+ const title=mode==='choose'?'Действия с заказом':mode==='move'?'Перенести заказ':mode==='merge'?'Объединить столы':mode==='split'?'Разделить заказ':'Отменить блюда';
  let body='<p class="note-help">'+placeName(t)+' · '+orderNo(t)+'</p>';
  if(mode==='choose'){
-  body+=pending?'<p class="source-banner">Сначала завершите ожидающую оплату.</p>':'<div class="order-action-choices">'+btn('Перенести на свободный стол','order-op','move','secondary')+btn('Объединить с другим столом','order-op','merge','secondary',paid)+btn('Отменить отправленные блюда','order-op','cancel','secondary',!t.items.some(i=>i.kitchen==='sent'&&i.payment==='unpaid'))+'</div>';
+  body+=pending?'<p class="source-banner">Сначала завершите ожидающую оплату.</p>':'<div class="order-action-choices">'+btn('Разделить заказ','order-op','split','secondary',!t.items.some(i=>i.payment==='unpaid'))+btn('Перенести на свободный стол','order-op','move','secondary')+btn('Объединить с другим столом','order-op','merge','secondary',paid)+btn('Отменить отправленные блюда','order-op','cancel','secondary',!t.items.some(i=>i.kitchen==='sent'&&i.payment==='unpaid'))+'</div>';
  }else if(mode==='move'||mode==='merge'){
   const choices=state.tables.filter(x=>x.id>0&&x.id!==t.id&&(mode==='move'?!x.items.length:x.items.length&&!x.sales.some(s=>['paid','pending'].includes(s.status))));
   body+='<form id="order-operation" data-mode="'+mode+'" data-table="'+t.id+'" data-order="'+esc(t.orderId)+'"><p class="note-help">'+(mode==='move'?'Выберите свободный стол. Все позиции останутся в заказе.':'Суммы и позиции объединятся в выбранном столе. Оплаченные заказы объединять нельзя.')+'</p><div class="operation-tables">'+choices.map(x=>'<label class="operation-table"><input type="radio" name="target" value="'+x.id+'" data-order="'+esc(x.orderId??'')+'" required><span><b>'+placeName(x)+'</b><small>'+ (x.items.length?money(sum(x.items)):'Свободен')+'</small></span></label>').join('')+'</div><p id="admin-error" class="dialog-feedback"></p><button class="primary" type="submit" '+(!choices.length?'disabled':'')+'>'+title+'</button></form>';
+  if(!choices.length)body+='<p class="note-help">Нет подходящих столов</p>';
+ }else if(mode==='split'){
+  if(pending)return orderActions();
+  const items=t.items.filter(i=>i.payment==='unpaid'),choices=state.tables.filter(x=>x.id>0&&x.id!==t.id&&x.source!=='yandex'&&x.items.length<200&&(!x.items.length?!x.sales.length&&!x.orderId:!!x.orderId&&x.sales.every(s=>s.status==='declined')&&x.items.every(i=>i.payment==='unpaid')));
+  body+='<form id="order-operation" data-mode="split" data-table="'+t.id+'" data-order="'+esc(t.orderId)+'" data-source-total="'+sum(items)+'" data-source-paid="'+(paid?'yes':'no')+'"><p class="note-help">Выберите неоплаченные порции и стол назначения. Отправленные блюда не будут заказаны повторно.</p><div class="bulk-toolbar">'+btn('Выбрать всё','split-select','all','small')+btn('Снять выбор','split-select','none','small')+'<small id="split-count">0 / '+items.length+'</small></div><div class="operation-items compact-pick">'+t.items.map(i=>'<label class="line choice'+(i.payment!=='unpaid'?' split-locked':'')+'"><input type="checkbox" name="'+(i.payment==='unpaid'?'splitUnit':'lockedUnit')+'" value="'+esc(i.id)+'" data-price="'+i.price+'" '+(i.payment!=='unpaid'?'disabled':'')+'><span><b>'+esc(i.name)+'</b>'+viLine(i.name,i.nameVi)+'<small>'+(i.payment==='paid'?'Оплачено · ':'Порция · ')+serviceName(i.service)+'</small>'+(i.note?'<small>'+esc(i.note)+'</small>':'')+'</span><b>'+money(i.price)+'</b></label>').join('')+'</div><label>Стол назначения<select class="field" name="target" required><option value="">Выберите стол</option>'+choices.map(x=>'<option value="'+x.id+'" data-order="'+esc(x.orderId??'')+'" data-total="'+sum(x.items)+'" data-count="'+x.items.length+'">'+placeName(x)+' · '+(x.items.length?'Занят · '+money(sum(x.items)):'Свободен')+'</option>').join('')+'</select></label><div class="split-preview"><div>Останется к оплате на исходном столе <b id="split-source-total">'+money(sum(items))+'</b></div><div>Перемещаемые порции <b id="split-total">'+money(0)+'</b></div><div>Стол назначения: до / после <b id="split-target-total">—</b></div></div><p id="split-target-info" class="note-help" role="status"></p><p id="admin-error" class="dialog-feedback" role="alert"></p><button class="primary" type="submit" disabled>Разделить заказ</button></form>';
   if(!choices.length)body+='<p class="note-help">Нет подходящих столов</p>';
  }else{
   const items=t.items.filter(i=>i.kitchen==='sent'&&i.payment==='unpaid'),seen={};
@@ -583,6 +589,21 @@ function updateCancel(form){
  const boxes=[...form.querySelectorAll('[name="cancelUnit"]')],n=boxes.filter(i=>i.checked).length;
  form.querySelector('#cancel-count').textContent=n+' / '+boxes.length;
  form.querySelector('[type=submit]').disabled=!n||busy;
+}
+function updateSplit(form){
+ if(!form||form.dataset.mode!=='split')return false;
+ const boxes=[...form.querySelectorAll('[name="splitUnit"]')],chosen=boxes.filter(i=>i.checked&&!i.disabled),n=chosen.length;
+ const amount=chosen.reduce((total,box)=>total+Number(box.dataset.price||0),0);
+ const option=form.elements.target.selectedOptions[0],targetId=Number(option?.value||0),targetTotal=Number(option?.dataset.total||0),targetCount=Number(option?.dataset.count||0),occupied=!!option?.dataset.order;
+ const whole=form.dataset.sourcePaid!=='yes'&&n===boxes.length&&n>0,overflow=targetCount+n>200;
+ form.querySelector('#split-count').textContent=n+' / '+boxes.length;
+ form.querySelector('#split-total').textContent=money(amount);
+ form.querySelector('#split-source-total').textContent=money(Number(form.dataset.sourceTotal)-amount);
+ form.querySelector('#split-target-total').textContent=targetId?money(targetTotal)+' / '+money(targetTotal+amount):'—';
+ form.querySelector('#split-target-info').textContent=whole?'Для всех порций используйте перенос или объединение заказа.':overflow?'Превышен лимит позиций стола.':targetId?(occupied?'Порции будут добавлены в существующий заказ.':'Будет создан отдельный заказ.'):'';
+ const ok=!!n&&!!targetId&&!whole&&!overflow&&!busy;
+ form.querySelector('[type=submit]').disabled=!ok;
+ return ok;
 }
 function openDelivery(){
  if(busy||!deliveryDialog)return;
@@ -658,6 +679,7 @@ document.addEventListener('submit',async e=>{
  if(e.target.id==='order-operation'){
    e.preventDefault();const f=e.target,mode=f.dataset.mode,base={table:Number(f.dataset.table),orderId:f.dataset.order};
    let req;if(mode==='cancel'){const ids=[...f.querySelectorAll('[name="cancelUnit"]:checked')].map(i=>i.value);if(!ids.length){adminDialog.querySelector('#admin-error').textContent='Выберите порции';return;}req={...base,action:'cancel-sent',ids,reason:f.elements.reason.value};}
+   else if(mode==='split'){if(!updateSplit(f))return;const ids=[...f.querySelectorAll('[name="splitUnit"]:checked')].filter(i=>!i.disabled).map(i=>i.value),target=f.elements.target.selectedOptions[0];req={...base,action:'physical-split',ids,target:Number(target.value),targetOrderId:target.dataset.order||null,expectedSourceTotal:Number(f.dataset.sourceTotal),expectedTargetTotal:Number(target.dataset.total||0),expectedMovedTotal:[...f.querySelectorAll('[name="splitUnit"]:checked')].filter(i=>!i.disabled).reduce((n,i)=>n+Number(i.dataset.price||0),0)};}
    else{const target=f.querySelector('[name="target"]:checked');if(!target)return;req={...base,action:mode==='merge'?'table-merge':'table-transfer',target:Number(target.value),targetOrderId:target.dataset.order||null};}
    if(await op(req))adminDialog.close();return;
  }
@@ -735,8 +757,8 @@ async function refresh(){
  if(response.status===401){renderLogin(!!next.needsSetup);return;}
  if(!response.ok)throw Error();
  authScreen=false;
- if(next.apiRevision!==24){
-  state=undefined;root.innerHTML='<section class="panel empty">Запущен сервер старой версии. Остановите его (Ctrl+C), запустите сервер V10A и обновите страницу.</section>';
+ if(next.apiRevision!==25){
+  state=undefined;root.innerHTML='<section class="panel empty">Запущен сервер старой версии. Остановите его (Ctrl+C), запустите сервер V11A и обновите страницу.</section>';
   return;
  }
  if(!state&&next.actor?.role==='owner'&&!location.hash)view='admin';
@@ -749,11 +771,11 @@ async function op(args){
  if(busy)return false; busy=true;const previousTicket=state?.tickets?.[0]?.id;
  try{const r=await fetch('/api/action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({table,...args})});
  const next=await r.json();if(r.status===401){if(adminDialog?.open)adminDialog.close();renderLogin(!!next.needsSetup);return false;}if(!r.ok)throw Error(next.error||'Ошибка операции');state=next;
- if(['table-transfer','table-merge','cancel-sent'].includes(args.action)){
+ if(['table-transfer','table-merge','physical-split','cancel-sent'].includes(args.action)){
    if(args.target){table=args.target;selected.clear();newService='here';mobileOrderTab='menu';mobileCashTab='items';}
    const latest=state.tickets[0];
    if(latest?.kind&&latest.id!==previousTicket){if(adminDialog?.open)adminDialog.close();showTicket(latest.id,true);}
-   flash(args.action==='cancel-sent'?'Отмена записана':args.action==='table-merge'?'Столы объединены':'Заказ перенесён');
+   flash(args.action==='cancel-sent'?'Отмена записана':args.action==='table-merge'?'Столы объединены':args.action==='physical-split'?'Заказ разделён':'Заказ перенесён');
  }
  if(args.action==='delivery-add'){const t=state.tables.find(t=>t.source==='yandex'&&t.ref===args.ref.trim());if(t){table=t.id;view='floor';selected.clear();history.replaceState(null,'','#floor');}}
  if(args.action==='start'||args.action==='cash-pay'||args.action==='delivery-ready')selected.clear();
@@ -762,7 +784,7 @@ async function op(args){
  if(args.action==='finish')flash(args.status==='declined'?'Отклонено. Позиции снова доступны':state.tables.find(t=>t.id===(args.table??table))?.items.length?'Оплата подтверждена':'Оплата подтверждена. Стол свободен');
  return true;
  }catch(e){
- const local=(args.action.startsWith('discount-')||['table-transfer','table-merge','cancel-sent'].includes(args.action)||args.action.startsWith('shift-')||args.action.startsWith('attendance-')||args.method==='transfer'||args.action==='finish'&&adminDialog?.open)?adminDialog?.querySelector('#admin-error'):args.action==='menu-save'?adminDialog?.querySelector('#admin-error'):args.action==='delivery-add'?deliveryDialog?.querySelector('#delivery-error'):args.action.startsWith('service-')?serviceDialog?.querySelector('#service-error'):args.variant?variantsDialog.querySelector('#variant-error'):args.action==='cash-pay'?cashDialog.querySelector('#cash-error'):args.action==='refund'?historyDialog.querySelector('#refund-feedback'):args.action.startsWith('table-')?tableDialog.querySelector('#table-feedback'):null;
+ const local=(args.action.startsWith('discount-')||['table-transfer','table-merge','physical-split','cancel-sent'].includes(args.action)||args.action.startsWith('shift-')||args.action.startsWith('attendance-')||args.method==='transfer'||args.action==='finish'&&adminDialog?.open)?adminDialog?.querySelector('#admin-error'):args.action==='menu-save'?adminDialog?.querySelector('#admin-error'):args.action==='delivery-add'?deliveryDialog?.querySelector('#delivery-error'):args.action.startsWith('service-')?serviceDialog?.querySelector('#service-error'):args.variant?variantsDialog.querySelector('#variant-error'):args.action==='cash-pay'?cashDialog.querySelector('#cash-error'):args.action==='refund'?historyDialog.querySelector('#refund-feedback'):args.action.startsWith('table-')?tableDialog.querySelector('#table-feedback'):null;
  if(local)local.textContent=e.message;else flash(e.message);return false;
  }finally{busy=false;render();}
 }
@@ -772,6 +794,7 @@ document.addEventListener('change',e=>{
 
  if(e.target.id==='admin-cat'){adminCat=e.target.value;render();return;}
  if(e.target.name==='cancelUnit'){updateCancel(e.target.form);return;}
+ if(e.target.name==='splitUnit'||e.target.name==='target'&&e.target.form?.dataset.mode==='split'){updateSplit(e.target.form);return;}
  if(e.target.name==='discountUnit'){updateDiscount(e.target.form);return;}
  if(e.target.name==='unit'){updateRefund(e.target.form);return;}
  if(!e.target.dataset.unit)return;
@@ -784,10 +807,11 @@ document.addEventListener('click',e=>{
  if(action==='logout'){logout();return;}
  if(action==='discount-open'){discountDialog(id);return;}
  if(action==='discount-settings-open'&&owner()){discountSettings();return;}
- if(action==='cancel-select'||action==='discount-select'){
+ if(action==='cancel-select'||action==='split-select'||action==='discount-select'){
    const f=b.closest('form');if(!f)return;
-   for(const box of f.querySelectorAll(action==='cancel-select'?'[name="cancelUnit"]':'[name="discountUnit"]'))box.checked=id==='all';
-   if(action==='cancel-select')updateCancel(f);else updateDiscount(f);return;
+   const selector=action==='cancel-select'?'[name="cancelUnit"]':action==='split-select'?'[name="splitUnit"]':'[name="discountUnit"]';
+   for(const box of f.querySelectorAll(selector))box.checked=id==='all';
+   if(action==='cancel-select')updateCancel(f);else if(action==='split-select')updateSplit(f);else updateDiscount(f);return;
  }
  if(action==='discount-preset'){
    const f=b.closest('form');if(!f)return;

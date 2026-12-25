@@ -12,7 +12,7 @@ export const menu = [
 const expect=(v,msg)=>{if(!v)throw new Error(msg)};
 export function createDesk({uuid=randomUUID, now=Date.now, initial, useLegacyMenu=false, persist=()=>{}}={}) {
  let state=initial?{...structuredClone(initial),instance:uuid()}:{tables:[1,2,3,4,5,6].map(id=>({id,items:[],sales:[]})),tickets:[],receipts:[],orders:[],menu,instance:uuid(),version:0};
- state.apiRevision=24;
+ state.apiRevision=25;
  state.discountPresets??={student:15,birthday:10,employee:0};
  // Reconcile legacy tickets conservatively: the batch on an active portion is authoritative.
  for(const t of state.tables){
@@ -230,6 +230,45 @@ export function createDesk({uuid=randomUUID, now=Date.now, initial, useLegacyMen
      else{delete r.i.basePrice;delete r.i.discount;}
    }
    (t.events??=[]).push(event);return;
+ }
+ if(a==='physical-split'){
+   expect(t.id>0&&t.source!=='yandex'&&t.items.length&&t.orderId===input.orderId,'Заказ изменился, обновите стол');
+   expect(!t.sales.some(x=>x.status==='pending')&&t.items.every(i=>['paid','unpaid'].includes(i.payment)),'Разделение недоступно при ожидающей оплате или неизвестном состоянии');
+   expect(t.sales.every(x=>['paid','declined'].includes(x.status)),'Недопустимое состояние оплаты');
+   const target=state.tables.find(v=>v.id===input.target);
+   expect(target&&target.id>0&&target!==t,'Выберите другой стол');
+   expect(target.source!=='yandex','Заказ Яндекс нельзя использовать как стол назначения');
+   expect((target.orderId??null)===(input.targetOrderId??null),'Целевой стол изменился');
+   const ids=input.ids;
+   expect(Array.isArray(ids)&&ids.length&&new Set(ids).size===ids.length,'Выберите порции для разделения');
+   const selected=ids.map(get);
+   expect(selected.every(Boolean),'Одна из выбранных порций недоступна');
+   expect(selected.every(i=>i.payment==='unpaid'),'Выберите только неоплаченные порции');
+   const sourceHasPaid=t.items.some(i=>i.payment==='paid');
+   expect(sourceHasPaid||ids.length<t.items.length,'Для всех порций используйте перенос заказа');
+   const targetOccupied=target.items.length||target.sales.length||target.orderId;
+   if(targetOccupied){
+     expect(target.orderId&&target.items.length,'Целевой заказ изменился');
+     expect(target.sales.every(x=>x.status==='declined'),'Целевой заказ уже оплачен или ожидает оплату');
+     expect(target.items.every(i=>i.payment==='unpaid'),'Целевой заказ содержит недоступные финансовые состояния');
+   }else expect(!target.items.length&&!target.sales.length&&!target.orderId,'Целевой стол занят или изменился');
+   if(input.expectedSourceTotal!==undefined)expect(input.expectedSourceTotal===t.items.filter(i=>i.payment==='unpaid').reduce((n,i)=>n+i.price,0),'Сумма исходного заказа изменилась');
+   if(input.expectedTargetTotal!==undefined)expect(input.expectedTargetTotal===target.items.reduce((n,i)=>n+i.price,0),'Сумма целевого заказа изменилась');
+   if(input.expectedMovedTotal!==undefined)expect(input.expectedMovedTotal===selected.reduce((n,i)=>n+i.price,0),'Сумма выбранных порций изменилась');
+   expect(target.items.length+selected.length<=200,'Слишком много позиций');
+   expect(!target.items.some(i=>ids.includes(i.id)),'Порция уже находится в целевом заказе');
+   const sourceOrder={id:t.orderId,number:t.orderNumber,date:t.orderDate,table:t.id};
+   const destinationOrderId=targetOccupied?target.orderId:uuid(),destinationNumber=targetOccupied?{number:target.orderNumber,date:target.orderDate}:nextNumber('order',now());
+   const event={id:uuid(),kind:'split',at:now(),actor:actorInfo(actor),from:t.id,to:target.id,sourceOrder,
+     targetOrder:{id:destinationOrderId,number:destinationNumber.number,date:destinationNumber.date,table:target.id},ids:[...ids],joinedExisting:!!targetOccupied};
+   const moved=new Set(ids);
+   if(targetOccupied){target.items.push(...selected);(target.events??=[]).push(event);}
+   else{target.items=selected;target.sales=[];target.orderId=destinationOrderId;target.orderNumber=destinationNumber.number;target.orderDate=destinationNumber.date;target.events=[event];}
+   t.items=t.items.filter(i=>!moved.has(i.id));(t.events??=[]).push({...event,targetOrder:{...event.targetOrder}});
+   const sent=selected.filter(i=>i.kitchen==='sent');
+   if(sent.length)makeNotice(target,event,sent.map(i=>({name:i.name,nameVi:i.nameVi,note:i.note,service:i.service,qty:1,portionId:i.id})));
+   if(sourceHasPaid&&t.items.length&&t.items.every(i=>i.payment==='paid'))closeIfSettled(event.at);
+   return;
  }
  if(a==='table-transfer'||a==='table-merge'){
    expect(t.id>0&&t.items.length&&t.orderId===input.orderId,'Заказ изменился, обновите стол');

@@ -25,7 +25,7 @@ export function createServer(desk=createDesk(),{auth=createAuth(),unsafeTestOnly
    if(!path.startsWith('/api/'))return reply(404,{error:'Страница не найдена'});
    const actor=unsafeTestOnly?testActor:auth.current(req);
    if(req.method==='GET'){
-    if(path==='/api/version')return reply(200,{build:'V10A',apiRevision:24});
+    if(path==='/api/version')return reply(200,{build:'V11A',apiRevision:25});
     if(path==='/api/session')return reply(200,{user:actor,needsSetup:!unsafeTestOnly&&auth.needsSetup()});
     if(!actor)return reply(401,{error:'Войдите в систему',needsSetup:auth.needsSetup()});
     if(path==='/api/analytics'){
@@ -76,5 +76,5 @@ if(process.argv[1] && import.meta.url===pathToFileURL(resolve(process.argv[1])).
    try{const {menu,catalog,menuGroups,translations,...local}=state;writeFileSync(file+'.tmp',JSON.stringify(local),'utf8');renameSync(file+'.tmp',file);}
    catch(e){console.error(e);throw Error('Не удалось сохранить данные');}
  }});
- createServer(desk,{auth:createAuth({file:authFile})}).listen(port,host,()=>console.log('Стол 5: http://'+host+':'+port+'  |  V10A · ДЕМО'));
+ createServer(desk,{auth:createAuth({file:authFile})}).listen(port,host,()=>console.log('Стол 5: http://'+host+':'+port+'  |  V11A · ДЕМО'));
 }

@@ -1,9 +1,9 @@
-# Стол 5 · Demo tiếng Nga V10A
+# Стол 5 · Demo tiếng Nga V11A
 
 Đây là bản demo độc lập với FairShare. Không cần cài thư viện hay kết nối kassa/terminal thật. V8A yêu cầu đăng nhập tài khoản demo cục bộ.
 
 ## Mở trên Windows
-1. Giải nén `Stol5-Demo-V10A.zip` rồi mở thư mục `stol5-v10a` trong PowerShell. Cần Node.js 22 trở lên.
+1. Mở thư mục source Stol 5 đã cập nhật (trên máy Tuấn: `C:\Users\thu04\Downloads\Stol5-Demo\stol5`) trong PowerShell. Cần Node.js 22 trở lên.
 2. Bấm đúp `Mo-demo-Windows.cmd` hoặc chạy `node server.mjs`.
 3. Mở http://localhost:3000. Mở thêm tab http://localhost:3000/#kitchen (bếp) và http://localhost:3000/#cash (quầy). Mở **История** để xem các đơn đã đóng. Các tab dùng chung dữ liệu.
 4. Muốn dừng: Ctrl+C. V4–V7 lưu bàn, đơn và hoàn tiền demo vào `stol5-data.json` cạnh mã nguồn. Giữ file này khi cập nhật, chỉ chạy một server demo trên cùng file. V3 không lưu đơn khi tắt máy chủ nên không có dữ liệu cũ để nhập.
@@ -124,3 +124,12 @@ Chỉ làm trên mạng riêng tin cậy, với dữ liệu giả. Dừng server
 - Зал: lọc tất cả/trống/đang dùng, đơn Yandex riêng. Касса: suất đã thu và чек cũ thu gọn; giảm giá/sửa giảm giá vẫn nổi bật; cách thanh toán dạng 2×2.
 - Admin: bốn số liệu chính trước, biểu đồ và top món; các số liệu phụ và món ít bán mở khi cần. Chọn ngày và các kỳ nhanh giữ nguyên; ca làm và ca tiền tách biệt, thanh điều hướng dưới như bản cũ.
 - Mã style màn hình riêng public/polish.css; print stylesheet cũ được giữ. Server V10A/apiRevision 24. Chạy node --test smoke.test.mjs. 37 kiểm thử tự động đạt; trình duyệt kiểm tra trực quan localhost chưa kết nối được, chưa xác minh bố cục trên thiết bị thật.
+
+
+## V11A — Tách đơn vật lý (M1)
+- **Заказы → Действия с заказом → Разделить заказ**: chọn từng suất chưa thanh toán, chọn bàn đích trống hoặc đang có đơn chưa thanh toán. Bàn trống tạo đơn mới; bàn đang dùng nhận suất vào đơn hiện có. Đơn đã thu một phần vẫn có thể chuyển suất chưa thu; chuyển hết suất chưa thu sẽ hoàn tất đơn nguồn nếu phần còn lại đã trả. Không tạo thanh toán hoặc чек mới.
+- Giữ ID suất, giá, ghi chú, cách phục vụ và phân bổ giảm giá. Không chuyển suất đã trả, đơn có giao dịch pending, bàn đích đã thu một phần hoặc đơn Yandex. Chuyển tất cả suất của đơn chưa thu dùng luồng chuyển/gộp bàn hiện có.
+- Món nháp không tạo phiếu. Món đã gửi giữ trạng thái, bếp chỉ nhận thông báo di chuyển và nhãn không nấu lại. Phiếu gốc và giao dịch lịch sử giữ nguyên trong thao tác tách.
+- M1: 48/48 kiểm thử tự động đã PASS trên Linux và Windows trước khi cập nhật metadata V11A; kiểm thử HTTP, khởi động lại server với JSON synthetic, phân quyền và rollback. Tuấn xác nhận 9/9 mục kiểm thử thủ công, gồm tách đơn đã thu một phần vào bàn đang dùng và mobile 390×844, ngày 25/12/2026. Đây không phải xác nhận tất cả màn hình, in thiết bị thật, chạy đồng thời hay production security.
+- Build V11A, API revision 25. Kiểm tra GET /api/version; chạy `node --test smoke.test.mjs m1a.test.mjs m1b.test.mjs`.
+- Tiếp theo M2: giao dịch dữ liệu bền vững, backup/restore, idempotency, revision/đồng thời, offline/reconcile, bảo mật và cấu hình triển khai. Chưa kết nối thanh toán thật/KKT/terminal. Không mở demo ra Internet.
