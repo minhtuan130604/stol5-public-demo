@@ -6,9 +6,9 @@ import { createDesk } from './desk.mjs';
 import { createServer } from './server.mjs';
 import { createAuth } from './auth.mjs';
 import { skus } from './menu.mjs';
-import { uiContext,mockDeskFetch,mockState,memorySessionStorage,mockActor,response } from './ui-test-helpers.mjs';
-const source=await readFile(new URL('./public/app.js',import.meta.url),'utf8');
-const key='stol5.pendingMutation.v1';
+import { appSource,uiContext,mockDeskFetch,mockState,memorySessionStorage,mockActor,response } from './ui-test-helpers.mjs';
+const source=appSource(await readFile(new URL('./public/app.js',import.meta.url),'utf8'));
+const key='stol5.pendingMutation.durable.v1';
 const dish=skus[0].id;
 const table=s=>s.tables.find(t=>t.id===5);
 const tick=()=>new Promise(r=>setImmediate(r));
@@ -130,7 +130,7 @@ test('restart replay succeeds; missing acknowledgement after older restore stays
  d=sentDesk();await u.hooks.refresh();drop=true;await u.hooks.op(payment(d));await tick();
  d=createDesk({initial:backup});await u.hooks.refresh();assert.equal(await u.hooks.retryPendingMutation(),false);await wait(u.hooks.ready);
  assert.ok(storage.getItem(key));assert.equal(await u.hooks.op(add),false);assert.equal(d.snapshot().receipts.length,0);
- u.hooks.reconcilePending();assert.ok(storage.getItem(key));u.hooks.reconcilePending();assert.equal(storage.getItem(key),null);assert.equal(d.snapshot().receipts.length,0);
+ await u.hooks.reconcilePending();assert.ok(storage.getItem(key));await u.hooks.reconcilePending();assert.equal(storage.getItem(key),null);assert.equal(d.snapshot().receipts.length,0);
 });
 test('real HTTP frontend gateway authenticates, role capability available, lost response replays without new payment',async()=>{
  const d=createDesk(),server=createServer(d,{auth:createAuth()});

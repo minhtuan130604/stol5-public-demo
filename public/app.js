@@ -1,3 +1,4 @@
+import {createMutationJournal,JOURNAL_KEY,JournalError} from './mutation-journal.mjs';
 const root=document.querySelector('#app'), receipt=document.querySelector('#receipt'), notes=document.querySelector('#notes');
 const fmt=new Intl.NumberFormat('ru-RU',{style:'currency',currency:'RUB',maximumFractionDigits:2,minimumFractionDigits:0});
 const money=n=>fmt.format(n/100);
@@ -18,7 +19,7 @@ const tag=(s)=>'<span class="tag '+s+'">'+names[s]+'</span>';
 let view=['tables','floor','kitchen','cash','history','report','admin'].includes(location.hash.slice(1))?location.hash.slice(1):'floor';
 let mobileOrderTab='menu',mobileCashTab='items',hallFilter='all';
 let state,table=5,category='Супы',subcat='',query='',selected=new Set(),busy=false,toastTimer;
-let refreshInFlight=false,refreshQueued=false,refreshSerial=0,syncReady=false,pendingMutation=null,recoveryBroken=false,reconcileArmed=false;
+let refreshInFlight=false,refreshQueued=false,refreshSerial=0,syncReady=false,pendingMutation=null,recoveryBroken=false,reconcileArmed=false,journalReady=false,journalForeign=false,journalBusy=false;
 const requestSignal=()=>AbortSignal.timeout(7000);
 const recoveryKey='stol5.pendingMutation.v1';
 const oldRecoveryKey='stol5.pendingMutation';
@@ -31,27 +32,53 @@ const newRequestId=()=>{
 };
 const validVersion=v=>Number.isSafeInteger(v)&&v>=0;
 const validInstance=v=>typeof v==='string'&&v.length>0;
-const validState=s=>s?.apiRevision===25&&s.mutationProtocol===1&&validVersion(s.version)&&validInstance(s.instance)&&typeof s.actor?.id==='string'&&!!s.actor.id&&Array.isArray(s.tables)&&Array.isArray(s.tickets)&&Array.isArray(s.receipts)&&Array.isArray(s.orders);
+const validState=s=>s?.apiRevision===25&&s.mutationProtocol===1&&s.mutationActorBinding===1&&validVersion(s.version)&&validInstance(s.instance)&&typeof s.actor?.id==='string'&&!!s.actor.id&&Array.isArray(s.tables)&&Array.isArray(s.tickets)&&Array.isArray(s.receipts)&&Array.isArray(s.orders);
 const sameActor=(a,b)=>a?.actor?.id===b?.actor?.id;
-function loadPending(){
- try{
-  // An older interrupted experimental implementation may have stored an
-  // unresolved request in a different format. Never silently discard it.
-  if(sessionStorage.getItem(oldRecoveryKey)!==null){recoveryBroken=true;return null;}
-  const raw=sessionStorage.getItem(recoveryKey);if(raw===null)return null;
-  const item=JSON.parse(raw),payload=JSON.parse(item.body),m=payload.mutation;
-  if(typeof item.actorId!=='string'||!item.actorId||typeof item.body!=='string'||typeof payload.action!=='string'||m?.protocol!==1||!uuidPattern.test(m.requestId)||!validVersion(m.expectedVersion)||!validInstance(m.expectedInstance))throw Error();
-  return {actorId:item.actorId,body:item.body};
- }catch{recoveryBroken=true;return null;}
+const journal=createMutationJournal();
+const sameEntry=(a,b)=>!!a&&!!b&&a.entryId===b.entryId&&a.actorId===b.actorId&&a.body===b.body;
+function migrationError(){throw new JournalError('JOURNAL_INVALID','Проверьте старый журнал операций');}
+function inspectAndMigrate(scope,actorId){
+ // Legacy session records are visible only in this tab. Never delete on a
+ // mismatch, parse error or failed durable write. Migration never dispatches.
+ if(sessionStorage.getItem(oldRecoveryKey)!==null)migrationError();
+ const raw=sessionStorage.getItem(recoveryKey);
+ const current=scope.inspect();
+ if(raw===null)return current;
+ let legacy;try{legacy=JSON.parse(raw);}catch{migrationError();}
+ if(!legacy||Object.keys(legacy).sort().join(',')!=='actorId,body'||typeof legacy.actorId!=='string'||!legacy.actorId||typeof legacy.body!=='string')migrationError();
+ if(legacy.actorId!==actorId){
+  // Do not surface or migrate another employee's session data.
+  if(current.status==='owned')migrationError();
+  return {status:'foreign'};
+ }
+ let entry;
+ if(current.status==='empty')entry=scope.retain(legacy);
+ else if(current.status==='owned'&&current.entry.actorId===legacy.actorId&&current.entry.body===legacy.body)entry=current.entry;
+ else migrationError();
+ // retain verifies durable read-back. Recheck both before removing legacy.
+ if(!sameEntry(scope.inspect().entry,entry)||sessionStorage.getItem(recoveryKey)!==raw)migrationError();
+ sessionStorage.removeItem(recoveryKey);
+ if(sessionStorage.getItem(recoveryKey)!==null)migrationError();
+ return {status:'owned',entry};
 }
-function retainPending(record){
- // Persist before the request is sent. If storage is unavailable, fail closed.
- try{sessionStorage.setItem(recoveryKey,JSON.stringify(record));pendingMutation=record;return true;}
- catch{recoveryBroken=true;flash('Не удалось сохранить запрос. Операция не отправлена.');return false;}
+function journalView(result){
+ const next=result.status==='owned'?result.entry:null;
+ if(!sameEntry(pendingMutation,next))reconcileArmed=false;
+ pendingMutation=next;
+ journalForeign=result.status==='foreign';journalReady=true;recoveryBroken=false;journalBusy=false;
 }
-function clearPending(){
- try{sessionStorage.removeItem(recoveryKey);pendingMutation=null;reconcileArmed=false;return true;}
- catch{recoveryBroken=true;flash('Не удалось очистить журнал. Новые операции заблокированы.');return false;}
+function journalFailure(e){
+ pendingMutation=null;journalForeign=false;journalReady=false;reconcileArmed=false;
+ journalBusy=e?.code==='JOURNAL_BUSY';recoveryBroken=!journalBusy;
+}
+function resetJournalView(){pendingMutation=null;journalForeign=false;journalReady=false;journalBusy=false;recoveryBroken=false;reconcileArmed=false;}
+function journalStamp(){return JSON.stringify([journalReady,journalForeign,journalBusy,recoveryBroken,pendingMutation?.entryId??null]);}
+function requireJournal(scope,actorId){
+ const result=inspectAndMigrate(scope,actorId);journalView(result);return result;
+}
+function clearPending(scope,record){
+ try{scope.clear(record);journalView({status:'empty'});return true;}
+ catch(e){journalFailure(e);flash('Не удалось очистить журнал. Новые операции заблокированы.');return false;}
 }
 function fence(){refreshSerial++;reconcileArmed=false;}
 const dialogStamps=new WeakMap();
@@ -75,11 +102,12 @@ function cancelStaleDialog(element){
 }
 function recoveryMarkup(){
  if(recoveryBroken)return '<section class="mutation-warning" role="alert"><strong>Журнал операций недоступен</strong><p>Новые операции заблокированы. Проверьте незавершённые операции и хранилище браузера с администратором.</p></section>';
- if(pendingMutation){
-  const own=pendingMutation.actorId===state?.actor?.id;
-  return '<section class="mutation-warning" role="alert"><strong>Результат операции не подтверждён</strong><p>'+(own?'Сначала проверьте историю и состояние заказа. Новые операции заблокированы.':'В этой вкладке сохранена операция другого сотрудника. Войдите под исходной учётной записью для проверки.')+'</p>'+(own?'<div class="mutation-actions">'+btn('Проверить повторно','mutation-retry','','primary',busy||!syncReady)+btn(reconcileArmed?'Подтвердить сверку':'Сверить вручную','mutation-reconcile','','small',busy||!syncReady)+'</div>'+(reconcileArmed?'<p>Подтверждаю: проверил чеки, заказ и журнал. Не отправлять сохранённую операцию заново. Это не отменяет и не подтверждает оплату в банке.</p>':''):'')+'</section>';
+ if(journalBusy)return '<section class="mutation-warning" role="status">Другая вкладка обрабатывает операцию. Дождитесь завершения.</section>';
+ if(pendingMutation||journalForeign){
+  const own=pendingMutation?.actorId===state?.actor?.id&&!journalForeign;
+  return '<section class="mutation-warning" role="alert"><strong>Результат операции не подтверждён</strong><p>'+(own?'Сначала проверьте историю и состояние заказа. Новые операции заблокированы.':'В этом браузере сохранена операция другого сотрудника. Войдите под исходной учётной записью для проверки.')+'</p>'+(own?'<div class="mutation-actions">'+btn('Проверить повторно','mutation-retry','','primary',busy||!syncReady||!journalReady)+btn(reconcileArmed?'Подтвердить сверку':'Сверить вручную','mutation-reconcile','','small',busy||!syncReady||!journalReady)+'</div>'+(reconcileArmed?'<p>Подтверждаю: проверил чеки, заказ и журнал. Не отправлять сохранённую операцию заново. Это не отменяет и не подтверждает оплату в банке.</p>':''):'')+'</section>';
  }
- if(!syncReady)return '<section class="mutation-warning" role="status">Нет подтверждённого состояния сервера. Новые операции временно заблокированы.</section>';
+ if(!syncReady||!journalReady)return '<section class="mutation-warning" role="status">Нет подтверждённого состояния сервера. Новые операции временно заблокированы.</section>';
  return '';
 }
 function applyAccepted(next){
@@ -92,39 +120,61 @@ function validAck(next,record){
  const m=JSON.parse(record.body).mutation,a=next.mutationAck;
  return !!a&&a.requestId===m.requestId&&typeof a.replayed==='boolean'&&a.appliedVersion===m.expectedVersion+1&&a.appliedVersion<=next.version&&(a.replayed||next.instance===m.expectedInstance&&next.version===a.appliedVersion);
 }
-async function sendProtected(record,retry=false){
+async function sendProtected(scope,record,retry=false){
  try{
-  const r=await fetch('/api/action',{method:'POST',headers:{'Content-Type':'application/json'},body:record.body,signal:requestSignal()});
+  const r=await fetch('/api/action',{method:'POST',headers:{'Content-Type':'application/json','X-Stol5-Actor':record.actorId},body:record.body,signal:requestSignal()});
   const next=await r.json();
   if(r.status===401){syncReady=false;closeMutationDialogs();if(receipt?.open)receipt.close();renderLogin(!!next.needsSetup);return {kind:'unknown'};}
   if(!r.ok){
    if(!retry&&confirmedCodes.has(next?.code)&&validVersion(next.version)&&validInstance(next.instance)&&[400,409,503].includes(r.status)){
-    if(clearPending())return {kind:'rejected',message:next.error||'Операция отклонена',stale:next.code==='STALE_STATE'};
+    if(clearPending(scope,record))return {kind:'rejected',message:next.error||'Операция отклонена',stale:next.code==='STALE_STATE'};
    }
    return {kind:'unknown'};
   }
   if(!validAck(next,record)||!state||state.actor?.id!==record.actorId||(next.instance===state.instance&&next.version<state.version))return {kind:'unknown'};
-  if(!clearPending())return {kind:'unknown'};
+  if(!clearPending(scope,record))return {kind:'unknown'};
   applyAccepted(next);return {kind:'success',replayed:next.mutationAck.replayed};
  }catch{return {kind:'unknown'};}
 }
 async function retryPendingMutation(){
- if(busy||authBusy||recoveryBroken||!syncReady||!pendingMutation||pendingMutation.actorId!==state?.actor?.id)return false;
+ if(busy||authBusy||recoveryBroken||!syncReady||!journalReady||!pendingMutation||pendingMutation.actorId!==state?.actor?.id)return false;
+ const expected=pendingMutation,actorId=state.actor.id;
  busy=true;fence();
  try{
-  const result=await sendProtected(pendingMutation,true);
-  if(result.kind==='success'){closeMutationDialogs();selected.clear();flash(result.replayed?'Операция уже была выполнена. Проверьте историю.':'Операция подтверждена. Проверьте историю.');return true;}
-  syncReady=false;closeMutationDialogs();flash('Результат не подтверждён. Требуется сверка.');return false;
- }finally{busy=false;render();void refresh(true);}
+  return await journal.withExclusive(actorId,async scope=>{
+   const current=requireJournal(scope,actorId);
+   if(current.status!=='owned'||!sameEntry(current.entry,expected)){
+    flash('Запись журнала изменилась. Проверьте её заново.');return false;
+   }
+   const result=await sendProtected(scope,current.entry,true);
+   if(result.kind==='success'){closeMutationDialogs();selected.clear();flash(result.replayed?'Операция уже была выполнена. Проверьте историю.':'Операция подтверждена. Проверьте историю.');return true;}
+   syncReady=false;closeMutationDialogs();flash('Результат не подтверждён. Требуется сверка.');return false;
+  });
+ }catch(e){journalFailure(e);return false;}
+ finally{busy=false;render();void refresh(true);}
 }
-function reconcilePending(){
- if(busy||!syncReady||recoveryBroken||pendingMutation?.actorId!==state?.actor?.id||!pendingMutation)return;
- if(!reconcileArmed){reconcileArmed=true;render();return;}
- // Explicit reconciliation only. Never resend or create a compensating sale here.
- if(clearPending()){closeMutationDialogs();selected.clear();flash('Сверка отмечена. Сохранённый запрос не отправлен.');}
- render();
+async function reconcilePending(){
+ if(busy||authBusy||!syncReady||!journalReady||recoveryBroken||pendingMutation?.actorId!==state?.actor?.id||!pendingMutation)return;
+ const expected=pendingMutation,armed=reconcileArmed,actorId=state.actor.id;
+ busy=true;fence();
+ try{
+  await journal.withExclusive(actorId,async scope=>{
+   const current=requireJournal(scope,actorId);
+   if(current.status!=='owned'||!sameEntry(current.entry,expected)){flash('Запись журнала изменилась. Проверьте её заново.');return;}
+   if(!sameEntry(armed,current.entry)){reconcileArmed=current.entry;return;}
+   // Confirm the same authenticated server state again under the lock.
+   // A concurrent login via an older client cannot authorize local deletion.
+   let checked;
+   try{const r=await fetch('/api/state',{cache:'no-store',signal:requestSignal()});if(r.ok)checked=await r.json();}catch{}
+   if(!validState(checked)||checked.actor.id!==actorId||checked.version!==state.version||checked.instance!==state.instance){
+    syncReady=false;refreshQueued=true;flash('Данные или учётная запись изменились. Проверьте историю заново.');return;
+   }
+   // Explicit reconciliation only. Never resend or create a compensating sale here.
+   if(clearPending(scope,current.entry)){closeMutationDialogs();selected.clear();flash('Сверка отмечена. Сохранённый запрос не отправлен.');}
+  });
+ }catch(e){journalFailure(e);}
+ finally{busy=false;render();if(refreshQueued)void refresh(true);}
 }
-pendingMutation=loadPending();
 function flash(msg){const node=document.querySelector('#toast');node.textContent=msg;node.hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>node.hidden=true,3200);}
 function heading(kicker,title,sub){return '<section class="intro page-intro"><div><p class="eyebrow">'+kicker+'</p><h1>'+title+'</h1></div><p class="page-description">'+sub+'</p></section>'}
 function side(title,label,html,extra=''){return '<aside class="panel side" id="order-panel"><div class="section-head"><div class="eyebrow">'+label+'</div><h2>'+title+'</h2></div>'+html+extra+'</aside>'}
@@ -379,23 +429,23 @@ function authLayout(locked){
 }
 function renderLogin(setup){
  if(authScreen)return;
- fence();syncReady=false;closeMutationDialogs();if(receipt?.open)receipt.close();
+ fence();syncReady=false;resetJournalView();closeMutationDialogs();if(receipt?.open)receipt.close();
  authScreen=true;state=undefined;selected.clear();staff=[];staffLoaded=false;customSerial++;customPending=false;analyticsCustom=null;appliedDates=null;authLayout(true);
  root.innerHTML='<section class="auth-card"><div class="auth-logo">5</div><p class="eyebrow">СТОЛ 5 · ЛОКАЛЬНОЕ ДЕМО</p><h1>'+(setup?'Первичная настройка':'Вход в систему')+'</h1><p class="note-help">'+(setup?'Создайте аккаунт владельца на этом компьютере. Пароль не будет показан другим сотрудникам.':'Введите свой логин и пароль.')+'</p><form id="auth-form" data-mode="'+(setup?'setup':'login')+'">'+
  (setup?'<label>Имя владельца<input class="field" name="name" required maxlength="60" placeholder="Например, Туан"></label>':'')+'<label>Логин<input class="field" name="login" required minlength="3" maxlength="30" autocomplete="username" placeholder="owner"></label><label>Пароль<input class="field" name="password" type="password" required '+(setup?'minlength="8" autocomplete="new-password"':'autocomplete="current-password"')+' maxlength="128" placeholder="Не менее 8 символов"></label><p class="dialog-feedback" id="auth-error" role="status"></p><button class="primary" type="submit">'+(setup?'Создать аккаунт':'Войти')+'</button></form></section>';
 }
 async function authSubmit(form){
- if(authBusy||busy)return;authBusy=true;fence();syncReady=false;
+ if(authBusy||busy)return;authBusy=true;fence();syncReady=false;resetJournalView();
  try{
   const data={login:form.elements.login.value,password:form.elements.password.value,name:form.elements.name?.value};
-  const r=await fetch('/api/'+form.dataset.mode,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data),signal:requestSignal()}),body=await r.json();
+  const {r,body}=await journal.withSessionTransition(async()=>{const r=await fetch('/api/'+form.dataset.mode,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data),signal:requestSignal()});return {r,body:await r.json()};});
   if(!r.ok)throw Error(body.error||'Ошибка входа');
   authScreen=false;staffLoaded=false;staff=[];state=undefined;view=body.user?.role==='owner'?'admin':'floor';adminTab='report';selected.clear();history.replaceState(null,'','#'+view);authBusy=false;await refresh(true);
  }catch(e){const error=document.querySelector('#auth-error');if(error)error.textContent=e.message;}finally{authBusy=false;}
 }
 async function logout(){
- if(busy||authBusy)return;authBusy=true;fence();syncReady=false;
- try{const r=await fetch('/api/logout',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}',signal:requestSignal()});if(!r.ok)throw Error();authScreen=false;staffLoaded=false;staff=[];selected.clear();analyticsPeriod='day';analyticsCustom=null;appliedDates=null;reportDates={start:'',end:''};shiftDate='';customSerial++;customPending=false;customError='';customAttempt='';history.replaceState(null,'','#');closeMutationDialogs();if(receipt?.open)receipt.close();state=undefined;authBusy=false;await refresh(true);}catch{flash('Не удалось выйти');}finally{authBusy=false;void refresh(true);}
+ if(busy||authBusy)return;authBusy=true;fence();syncReady=false;resetJournalView();
+ try{const r=await journal.withSessionTransition(()=>fetch('/api/logout',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}',signal:requestSignal()}));if(!r.ok)throw Error();authScreen=false;staffLoaded=false;staff=[];selected.clear();analyticsPeriod='day';analyticsCustom=null;appliedDates=null;reportDates={start:'',end:''};shiftDate='';customSerial++;customPending=false;customError='';customAttempt='';history.replaceState(null,'','#');closeMutationDialogs();if(receipt?.open)receipt.close();state=undefined;authBusy=false;await refresh(true);}catch(e){flash(e instanceof JournalError?e.message:'Не удалось выйти');}finally{authBusy=false;void refresh(true);}
 }
 const shiftMethods=['cash','card','sbp','transfer'];
 function shiftTotals(s){
@@ -600,12 +650,16 @@ function staffEditor(id=''){
  openDialog(adminDialog);
 }
 async function submitStaff(form){
- if(busy||authBusy||pendingMutation||recoveryBroken||!syncReady)return;busy=true;fence();
+ if(busy||authBusy||pendingMutation||journalForeign||recoveryBroken||!journalReady||!syncReady)return;busy=true;fence();
  try{
   const e=form.elements,id=form.dataset.id,input=id?{action:'update',id,password:e.password.value,refund:e.refund.checked,active:e.active.checked}:{action:'add',name:e.name.value,login:e.login.value,role:e.role.value,password:e.password.value,refund:e.refund.checked};
-  const r=await fetch('/api/users',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(input),signal:requestSignal()}),res=await r.json();if(!r.ok)throw Error(res.error);
-  staff=res.users;staffLoaded=true;adminDialog.close();
- }catch(e){adminDialog.querySelector('#admin-error').textContent=e.message;}finally{busy=false;render();}
+  const actorId=state.actor.id;
+  await journal.withExclusive(actorId,async scope=>{
+   if(requireJournal(scope,actorId).status!=='empty')return;
+   const r=await fetch('/api/users',{method:'POST',headers:{'Content-Type':'application/json','X-Stol5-Actor':actorId},body:JSON.stringify(input),signal:requestSignal()}),res=await r.json();if(!r.ok)throw Error(res.error);
+   staff=res.users;staffLoaded=true;adminDialog.close();
+  });
+ }catch(e){if(e instanceof JournalError)journalFailure(e);adminDialog.querySelector('#admin-error').textContent=e.message;}finally{busy=false;render();if(refreshQueued)void refresh(true);}
 }
 function render(){
  if(!state)return;
@@ -873,9 +927,15 @@ async function refresh(force=false){
   if(response.status===401){renderLogin(!!next.needsSetup);return;}
   if(!response.ok)throw Error();
   if(!validState(next)){
-   syncReady=false;state=undefined;authLayout(true);closeMutationDialogs();if(receipt?.open)receipt.close();root.innerHTML='<section class="panel empty">Сервер не поддерживает безопасные операции. Запустите обновлённый сервер V11A.</section>';return;
+   syncReady=false;resetJournalView();state=undefined;authLayout(true);closeMutationDialogs();if(receipt?.open)receipt.close();root.innerHTML='<section class="panel empty">Сервер не поддерживает безопасные операции. Запустите обновлённый сервер V11A.</section>';return;
   }
   if(state&&sameActor(state,next)&&next.instance===state.instance&&next.version<state.version)return;
+  const beforeJournal=journalStamp();
+  let inspected,error;
+  try{inspected=await journal.withExclusive(next.actor.id,scope=>inspectAndMigrate(scope,next.actor.id));}catch(e){error=e;}
+  if(serial!==refreshSerial||busy||authBusy)return;
+  if(error)journalFailure(error);else journalView(inspected);
+  const journalChanged=beforeJournal!==journalStamp();
   const prior=state,wasReady=syncReady,changed=!prior||!sameActor(prior,next)||next.instance!==prior.instance||next.version!==prior.version;
   if(prior&&changed){
    const closed=closeMutationDialogs();selected.clear();reconcileArmed=false;
@@ -885,7 +945,7 @@ async function refresh(force=false){
   }
   if(!state&&next.actor.role==='owner'&&!location.hash)view='admin';
   authScreen=false;syncReady=true;
-  if(changed||!wasReady||next.analytics?.today!==state?.analytics?.today||JSON.stringify(next.actor)!==JSON.stringify(state?.actor)){
+  if(changed||journalChanged||!wasReady||next.analytics?.today!==state?.analytics?.today||JSON.stringify(next.actor)!==JSON.stringify(state?.actor)){
    applyAccepted(next);if(!state.catalog&&category==='Супы')category='Все';render();
   }
   if(analyticsPeriod==='custom'&&appliedDates)void loadCustomReport();
@@ -898,17 +958,21 @@ async function refresh(force=false){
 }
 async function op(args){
  if(busy||authBusy)return false;
- if(pendingMutation||recoveryBroken||!syncReady||!validState(state)){flash('Новые операции заблокированы. Проверьте состояние и журнал.');render();return false;}
+ if(pendingMutation||journalForeign||recoveryBroken||!journalReady||!syncReady||!validState(state)){flash('Новые операции заблокированы. Проверьте состояние и журнал.');render();return false;}
  let record;
  try{
   const mutation={protocol:1,requestId:newRequestId(),expectedVersion:state.version,expectedInstance:state.instance};
   if(!uuidPattern.test(mutation.requestId))throw Error('Некорректный идентификатор запроса');
   record={actorId:state.actor.id,body:JSON.stringify({table,...args,mutation})};
  }catch(e){flash(e.message);return false;}
- if(!retainPending(record)){render();return false;}
  busy=true;fence();let committed=false;const previousTicket=state.tickets[0]?.id;
  try{
- const result=await sendProtected(record);
+ const result=await journal.withExclusive(record.actorId,async scope=>{
+  if(requireJournal(scope,record.actorId).status!=='empty')return {kind:'blocked'};
+  const entry=scope.retain(record);journalView({status:'owned',entry});
+  return await sendProtected(scope,entry);
+ });
+ if(result.kind==='blocked'){flash('Сначала проверьте незавершённую операцию.');return false;}
  if(result.kind==='unknown'){
   syncReady=false;closeMutationDialogs();flash('Результат операции не подтверждён. Проверьте историю и повторите тот же запрос.');return false;
  }
@@ -931,6 +995,7 @@ async function op(args){
  if(args.action==='finish')flash(args.status==='declined'?'Отклонено. Позиции снова доступны':state.tables.find(t=>t.id===(args.table??table))?.items.length?'Оплата подтверждена':'Оплата подтверждена. Стол свободен');
  return true;
  }catch(e){
+ if(e instanceof JournalError){journalFailure(e);flash(e.message);return false;}
  if(committed){closeMutationDialogs();flash('Операция подтверждена. Не удалось обновить окно или печать. Проверьте историю.');return true;}
  const local=(args.action.startsWith('discount-')||['table-transfer','table-merge','physical-split','cancel-sent'].includes(args.action)||args.action.startsWith('shift-')||args.action.startsWith('attendance-')||args.method==='transfer'||args.action==='finish'&&adminDialog?.open)?adminDialog?.querySelector('#admin-error'):args.action==='menu-save'?adminDialog?.querySelector('#admin-error'):args.action==='delivery-add'?deliveryDialog?.querySelector('#delivery-error'):args.action.startsWith('service-')?serviceDialog?.querySelector('#service-error'):args.variant?variantsDialog.querySelector('#variant-error'):args.action==='cash-pay'?cashDialog.querySelector('#cash-error'):args.action==='refund'?historyDialog.querySelector('#refund-feedback'):args.action.startsWith('table-')?tableDialog.querySelector('#table-feedback'):null;
  if(local)local.textContent=e.message;else flash(e.message);return false;
@@ -953,7 +1018,7 @@ document.addEventListener('click',e=>{
  if(b.dataset.view){if(b.dataset.view==='admin'&&!owner())return;view=b.dataset.view;history.replaceState(null,'','#'+view);render();if(view==='admin'&&adminTab==='staff')loadStaff();return;}
  const {action,id}=b.dataset;
  if(action==='mutation-retry'){void retryPendingMutation();return;}
- if(action==='mutation-reconcile'){reconcilePending();return;}
+ if(action==='mutation-reconcile'){void reconcilePending();return;}
  if(cancelStaleDialog(b))return;
  if(action==='logout'){logout();return;}
  if(action==='discount-open'){discountDialog(id);return;}
@@ -1064,6 +1129,12 @@ document.addEventListener('click',e=>{
  if(action==='receipt')showReceipt(id);
  if(action==='dismiss')receipt.close();
  if(action==='print')window.print();
+});
+globalThis.window?.addEventListener?.('storage',event=>{
+ if(event.key!==JOURNAL_KEY&&event.key!==null)return;
+ reconcileArmed=false;
+ if(!busy&&!authBusy){fence();resetJournalView();render();}
+ void refresh(true);
 });
 refresh();setInterval(refresh,900);
 

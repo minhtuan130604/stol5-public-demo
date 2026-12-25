@@ -45,17 +45,34 @@ function storedRecord(record){
 const equals=(a,b)=>a!==null&&b!==null&&a.actorId===b.actorId&&a.body===b.body&&a.entryId===b.entryId;
 // Injection is for deterministic tests; no non-atomic fallback in the browser.
 export function createMutationJournal(options={}){
- async function withExclusive(actorId,work){
-  if(!identifier(actorId)||typeof work!=='function')invalid();
+ // Auth transitions share the same lock but never access the journal or
+ // store credentials. On browsers without Web Locks, allow read-only login
+ // and logout; business mutation acquisition still fails closed.
+ async function coordinated(work,{allowMissing=false}={}){
   let locks;
   try{locks=options.locks===undefined?globalThis.navigator?.locks:options.locks;}catch{fail('JOURNAL_UNAVAILABLE','Блокировка журнала недоступна');}
-  if(typeof locks?.request!=='function')fail('JOURNAL_UNAVAILABLE','Блокировка журнала недоступна');
+  if(typeof locks?.request!=='function'){
+   if(allowMissing)return await work();
+   fail('JOURNAL_UNAVAILABLE','Блокировка журнала недоступна');
+  }
   let entered=false;
   try{
    const result=await locks.request(JOURNAL_LOCK,{mode:'exclusive',ifAvailable:true},async lock=>{
     entered=true;
     if(!lock)fail('JOURNAL_BUSY','Другая вкладка обрабатывает операцию');
     if(lock.name!==JOURNAL_LOCK||lock.mode!=='exclusive')fail('JOURNAL_UNAVAILABLE','Блокировка журнала недоступна');
+    return await work();
+   });
+   if(!entered)fail('JOURNAL_UNAVAILABLE','Блокировка журнала недоступна');
+   return result;
+  }catch(e){
+   if(entered||e instanceof JournalError)throw e;
+   fail('JOURNAL_UNAVAILABLE','Блокировка журнала недоступна');
+  }
+ }
+ async function withExclusive(actorId,work){
+  if(!identifier(actorId)||typeof work!=='function')invalid();
+  return await coordinated(async()=>{
     let storage;
     try{storage=options.storage===undefined?globalThis.localStorage:options.storage;}catch{fail('JOURNAL_STORAGE','Хранилище журнала недоступно');}
     if(!storage||['getItem','setItem','removeItem'].some(k=>typeof storage[k]!=='function'))fail('JOURNAL_STORAGE','Хранилище журнала недоступно');
@@ -100,12 +117,6 @@ export function createMutationJournal(options={}){
     try{return await work(Object.freeze({inspect,retain,clear}));}
     finally{active=false;}
    });
-   if(!entered)fail('JOURNAL_UNAVAILABLE','Блокировка журнала недоступна');
-   return result;
-  }catch(e){
-   if(entered||e instanceof JournalError)throw e;
-   fail('JOURNAL_UNAVAILABLE','Блокировка журнала недоступна');
-  }
  }
- return Object.freeze({withExclusive});
+ return Object.freeze({withExclusive,withSessionTransition:work=>coordinated(work,{allowMissing:true})});
 }

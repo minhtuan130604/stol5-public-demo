@@ -6,12 +6,12 @@ import { resolve, dirname, basename, join, relative, isAbsolute, sep } from 'nod
 import { analyzeBusiness } from './analytics.mjs';
 import { createDesk } from './desk.mjs';
 import { createAuth, allowed } from './auth.mjs';
-const assets={'/':['index.html','text/html'], '/style.css':['style.css','text/css'], '/polish.css':['polish.css','text/css'], '/app.js':['app.js','text/javascript']};
+const assets={'/':['index.html','text/html'], '/style.css':['style.css','text/css'], '/polish.css':['polish.css','text/css'], '/app.js':['app.js','text/javascript'], '/mutation-journal.mjs':['mutation-journal.mjs','text/javascript']};
 const testActor={id:'test',login:'test',name:'Test',role:'owner',refund:true,active:true};
 const visibleState=({ _mutationLedger, mutationProtocol, ...state },actor)=>{
  const attendance=(state.attendance||[]).filter(r=>actor.role==='owner'||r.personId===actor.id);
- if(actor.role==='waiter'){const {shifts,currentShiftId,...rest}=state;return {...rest,attendance,actor,mutationProtocol:1};}
- return {...state,attendance,actor,mutationProtocol:1,...(actor.role==='owner'?{analytics:analyzeBusiness(state)}:{})};
+ if(actor.role==='waiter'){const {shifts,currentShiftId,...rest}=state;return {...rest,attendance,actor,mutationProtocol:1,mutationActorBinding:1};}
+ return {...state,attendance,actor,mutationProtocol:1,mutationActorBinding:1,...(actor.role==='owner'?{analytics:analyzeBusiness(state)}:{})};
 };
 const cookie=token=>'stol5_session='+token+'; HttpOnly; SameSite=Strict; Path=/; Max-Age=43200';
 export function createServer(desk=createDesk(),{auth=createAuth(),unsafeTestOnly=false}={}){
@@ -52,6 +52,10 @@ export function createServer(desk=createDesk(),{auth=createAuth(),unsafeTestOnly
      }
      if(path==='/api/logout'){auth.logout(req);return reply(200,{ok:true},'application/json',{'Set-Cookie':'stol5_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0'});}
      if(!actor)return reply(401,{error:'Войдите в систему',needsSetup:auth.needsSetup()});
+     // Optional identity fence for the upgraded browser. Never impersonate
+     // the supplied identity: compare with the current authenticated session.
+     if((path==='/api/action'||path==='/api/users')&&req.headers['x-stol5-actor']!==undefined&&req.headers['x-stol5-actor']!==actor.id)
+      return reply(409,{error:'Учётная запись изменилась. Войдите заново.',code:'ACTOR_CHANGED'});
      if(path==='/api/action'){
        if(typeof input?.action!=='string'||!allowed(actor,input.action))return reply(403,{error:'Недостаточно прав'});
        const prepare=payload=>{

@@ -1,4 +1,4 @@
-import {uiContext,mockDeskFetch,mockState} from './ui-test-helpers.mjs';
+import {appSource,uiContext,mockDeskFetch,mockState} from './ui-test-helpers.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
@@ -77,7 +77,7 @@ test('UI render and handlers: quantity buttons, printed kitchen content, free ta
  const document={querySelector:s=>({'#app':root,'#connection':connection,'#toast':toast,'#receipt':paper,'#menu-grid':grid,'#notes':notes,'#cash-dialog':cashBox,'#service-dialog':sg,'#history-dialog':hg,'#table-dialog':tg}[s]),querySelectorAll:()=>[],addEventListener:(k,fn)=>events[k]=fn};
  const globals={document,location:{hash:''},history:{replaceState(){}},window:{print(){prints++}},requestAnimationFrame:cb=>cb(),setInterval:()=>0,setTimeout:()=>0,clearTimeout(){},
   fetch:async(path,options)=>mockDeskFetch(desk,path,options)};
- runInNewContext(await readFile(new URL('./public/app.js',import.meta.url),'utf8'),uiContext(globals));
+ runInNewContext(appSource(await readFile(new URL('./public/app.js',import.meta.url),'utf8')),uiContext(globals));
  const tick=()=>new Promise(r=>setImmediate(r));await tick();
  const click=async(dataset)=>{events.click({target:{closest:()=>({dataset})}});await tick();};
  assert.match(root.innerHTML,/Поиск по меню/);
@@ -258,7 +258,7 @@ test('menu UI: category browse, global search, then choose a size',async()=>{
  const root={innerHTML:'',querySelector:()=>null},grid={},variant={open:false,showModal(){this.open=true},close(){this.open=false}};
  const nodes={'#app':root,'#connection':{},'#toast':{},'#menu-grid':grid,'#variant-dialog':variant};
  const env={document:{querySelector:s=>nodes[s],querySelectorAll:()=>[],addEventListener:(k,fn)=>events[k]=fn},location:{hash:''},history:{replaceState(){}},setInterval(){},setTimeout(){},clearTimeout(){},fetch:async(path,o)=>mockDeskFetch(desk,path,o)};
- runInNewContext(await readFile(new URL('./public/app.js',import.meta.url),'utf8'),uiContext(env));
+ runInNewContext(appSource(await readFile(new URL('./public/app.js',import.meta.url),'utf8')),uiContext(env));
  const tick=()=>new Promise(r=>setImmediate(r));await tick();
  const click=async(action,id)=>{events.click({target:{closest:()=>({dataset:{action,id}})}});await tick();};
  assert.match(root.innerHTML,/Позиций: 12/);assert.match(root.innerHTML,/от 550/);assert.match(root.innerHTML,/Phở bò/);
@@ -350,7 +350,7 @@ test('Yandex UI creates order, shows ready without checkout, archives kitchen ti
  const paper={innerHTML:'',open:false,showModal(){this.open=true},close(){this.open=false}};
  const nodes={'#app':root,'#connection':{},'#toast':{},'#delivery-dialog':delivery,'#receipt':paper};
  const env={document:{querySelector:s=>nodes[s],querySelectorAll:()=>[],addEventListener:(k,fn)=>events[k]=fn},location:{hash:''},history:{replaceState(){}},window:{prompt(){throw Error('native prompt forbidden')},confirm(){throw Error('native confirm forbidden')},print(){}},requestAnimationFrame:cb=>cb(),setInterval(){},setTimeout(){},clearTimeout(){},fetch:async(path,o)=>mockDeskFetch(desk,path,o)};
- runInNewContext(await readFile(new URL('./public/app.js',import.meta.url),'utf8'),uiContext(env));
+ runInNewContext(appSource(await readFile(new URL('./public/app.js',import.meta.url),'utf8')),uiContext(env));
  const tick=()=>new Promise(r=>setImmediate(r));await tick();
  const click=async(action,id)=>{events.click({target:{closest:()=>({dataset:{action,id}})}});await tick();};
  await click('delivery-new');assert.equal(delivery.open,true);assert.match(delivery.innerHTML,/Новый заказ Яндекс Еда/);
@@ -435,7 +435,7 @@ test('UI renders initial owner setup, authenticates, then opens owner menu edito
  if(!logged)return {ok:false,status:401,json:async()=>({needsSetup:true})};
  return {ok:true,status:200,json:async()=>({...mockState(desk,actor),analytics:analyzeBusiness(desk.snapshot())})};
  }};
- runInNewContext(await readFile(new URL('./public/app.js',import.meta.url),'utf8'),uiContext(env,{floor:false}));
+ runInNewContext(appSource(await readFile(new URL('./public/app.js',import.meta.url),'utf8')),uiContext(env,{floor:false}));
  const tick=()=>new Promise(r=>setImmediate(r));await tick();
  assert.match(root.innerHTML,/Первичная настройка/);
  await events.submit({target:{id:'auth-form',dataset:{mode:'setup'},elements:{login:{value:'owner'},password:{value:'local-test'},name:{value:'Туан'}}},preventDefault(){}});
@@ -676,7 +676,7 @@ test('discount UI: full bill and selected controls, preset preview, payment and 
  const document={querySelector:s=>({'#app':root,'#connection':connection,'#toast':toast,'#receipt':paper,'#admin-dialog':admin}[s]),querySelectorAll:()=>[],addEventListener:(k,fn)=>events[k]=fn};
  const globals={document,location:{hash:'#cash'},history:{replaceState(){}},window:{print(){}},requestAnimationFrame:cb=>cb(),setInterval:()=>0,setTimeout:()=>0,clearTimeout(){},
  fetch:async(path,options)=>mockDeskFetch(d,path,options)};
- runInNewContext(await readFile(new URL('./public/app.js',import.meta.url),'utf8'),uiContext(globals));
+ runInNewContext(appSource(await readFile(new URL('./public/app.js',import.meta.url),'utf8')),uiContext(globals));
  const tick=()=>new Promise(r=>setImmediate(r));await tick();
  const click=async(dataset)=>{events.click({target:{closest:()=>({dataset,closest:()=>form})}});await tick();};
  assert.match(root.innerHTML,/% Скидка/);await click({action:"discount-open",id:"choose"});assert.match(admin.innerHTML,/На весь заказ/);assert.match(admin.innerHTML,/На отдельные блюда/);
@@ -735,7 +735,7 @@ test('cash UI discount picker independently selects servings and cancellation bu
  const document={querySelector:s=>({'#app':root,'#connection':connection,'#toast':toast,'#receipt':modal,'#admin-dialog':admin}[s]),querySelectorAll:()=>[],addEventListener:(k,fn)=>events[k]=fn};
  const globals={document,location:{hash:'#cash'},history:{replaceState(){}},window:{print(){}},requestAnimationFrame:cb=>cb(),setInterval:()=>0,setTimeout:()=>0,clearTimeout(){},
  fetch:async(path,options)=>mockDeskFetch(d,path,options)};
- runInNewContext(await readFile(new URL('./public/app.js',import.meta.url),'utf8'),uiContext(globals));
+ runInNewContext(appSource(await readFile(new URL('./public/app.js',import.meta.url),'utf8')),uiContext(globals));
  const tick=()=>new Promise(r=>setImmediate(r));await tick();
  const click=async(dataset,form=discountForm)=>{events.click({target:{closest:()=>({dataset,closest:()=>form})}});await tick();};
  await click({action:'discount-open',id:'choose'});await click({action:'discount-open',id:'selected'});
@@ -762,7 +762,7 @@ test('report UI selects exact date range, renders server custom metrics and rese
  const globals={document,location:{hash:'#admin'},history:{replaceState(){}},window:{print(){}},requestAnimationFrame:cb=>cb(),setInterval:()=>0,setTimeout:()=>0,clearTimeout(){},URLSearchParams,
  fetch:async(path)=>({ok:true,json:async()=>{if(path.startsWith('/api/analytics?')){queried=path;const params=new URLSearchParams(path.split('?')[1]),s=d.snapshot(),custom=analyzeBusiness(s,at,{start:params.get('start'),end:params.get('end')});return {...custom.periods.custom,version:s.version,instance:s.instance,today:custom.today};}
  const s=d.snapshot();return {...mockState(d,actor),analytics:analyzeBusiness(s,at)};}})};
- runInNewContext(await readFile(new URL('./public/app.js',import.meta.url),'utf8'),uiContext(globals));
+ runInNewContext(appSource(await readFile(new URL('./public/app.js',import.meta.url),'utf8')),uiContext(globals));
  const tick=()=>new Promise(r=>setImmediate(r));await tick();
  const click=async(dataset)=>{events.click({target:{closest:()=>({dataset})}});await tick();};
  assert.match(root.innerHTML,/id="report-date-form"/);
@@ -809,7 +809,7 @@ test('cash UI can reopen discounted bill, change percentage, then explicitly rem
  const document={querySelector:s=>({'#app':root,'#connection':connection,'#toast':toast,'#admin-dialog':admin}[s]),querySelectorAll:()=>[],addEventListener:(k,fn)=>events[k]=fn};
  const globals={document,location:{hash:'#cash'},history:{replaceState(){}},window:{print(){}},requestAnimationFrame:cb=>cb(),setInterval:()=>0,setTimeout:()=>0,clearTimeout(){},
  fetch:async(path,options)=>mockDeskFetch(d,path,options)};
- runInNewContext(await readFile(new URL('./public/app.js',import.meta.url),'utf8'),uiContext(globals));
+ runInNewContext(appSource(await readFile(new URL('./public/app.js',import.meta.url),'utf8')),uiContext(globals));
  const tick=()=>new Promise(r=>setImmediate(r));await tick();
  const click=async(dataset)=>{events.click({target:{closest:()=>({dataset,closest:()=>form})}});await tick();};
  assert.match(root.innerHTML,/Скидка применена/);assert.match(root.innerHTML,/Изменить \/ снять/);
@@ -832,7 +832,7 @@ test('V10A workspace: mobile tabs, compact order panel, hall filters, and button
  const document={querySelector:s=>({'#app':root,'#connection':connection,'#toast':toast,'#receipt':paper,'#order-panel':panel,'#menu-grid':grid}[s]),querySelectorAll:()=>[],addEventListener:(k,fn)=>events[k]=fn};
  const globals={document,location:{hash:'#floor'},history:{replaceState(){}},window:{print(){}},requestAnimationFrame:cb=>cb(),setInterval:()=>0,setTimeout:()=>0,clearTimeout(){},
  fetch:async(path,options)=>mockDeskFetch(d,path,options)};
- runInNewContext(await readFile(new URL('./public/app.js',import.meta.url),'utf8'),uiContext(globals));
+ runInNewContext(appSource(await readFile(new URL('./public/app.js',import.meta.url),'utf8')),uiContext(globals));
  const tick=()=>new Promise(r=>setImmediate(r));await tick();
  const click=async(dataset)=>{events.click({target:{closest:()=>({dataset})}});await tick();};
  assert.match(root.innerHTML,/mobile-order-menu/);assert.match(root.innerHTML,/order-scroll/);assert.match(root.innerHTML,/order-footer-actions/);

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { mkdtemp, rm, readFile } from 'node:fs/promises';
 import { createContext, runInContext } from 'node:vm';
-import { uiContext, response } from './ui-test-helpers.mjs';
+import { appSource,uiContext, response } from './ui-test-helpers.mjs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawn } from 'node:child_process';
@@ -207,7 +207,7 @@ for(const mode of ['json','sqlite'])test(mode+' persistence: two cashier race, d
 
 // Two independent UI script contexts connected to real authenticated HTTP sessions.
 // The DOM is synthetic; this tests fencing, not rendered visuals.
-const uiSource=await readFile(new URL('./public/app.js',import.meta.url),'utf8');
+const uiSource=appSource(await readFile(new URL('./public/app.js',import.meta.url),'utf8'));
 function scriptClient(transport){
  const root={innerHTML:'',querySelector:()=>null},nodes={'#app':root,'#toast':{},'#connection':{}};
  const modal=()=>({open:false,innerHTML:'',showModal(){this.open=true;},close(){this.open=false;},querySelector:()=>({focus(){}})});

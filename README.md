@@ -325,3 +325,40 @@ External account-management APIs remain separate.
 
 Regression:
 `node --test smoke.test.mjs m1a.test.mjs m1b.test.mjs m2b1.test.mjs m2b2.test.mjs m2c1.test.mjs m2c2.test.mjs`.
+
+### M2-D1-B — durable browser mutation recovery (V11A / API 25)
+
+This batch supersedes the session-storage recovery described in M2-C2.
+The business gateway retains the exact request and actor in the origin's
+localStorage journal before dispatch. Exclusive Web Locks serialize journal
+inspection, migration, dispatch, acknowledgement, retry and reconciliation
+across cooperative tabs. A storage event invalidates cached journal state;
+the next confirmed server refresh rechecks it. A different actor sees a
+generic blocking warning, not the saved payload. Login/logout and staff
+administration are coordinated with the same lock but never journal credentials.
+The server advertises mutationActorBinding: 1 and checks X-Stol5-Actor against
+the authenticated actor for protected action and staff requests. Older API
+clients without that header remain compatible, but are not coordinated.
+
+Existing per-tab stol5.pendingMutation.v1 records migrate only for the owning
+actor, with durable read-back and exact matching before deleting the legacy
+record. Identical interrupted migration is safe; conflicts, unknown legacy
+formats, malformed records and storage/lock failures block business actions.
+No migration dispatches a request. Before updating, resolve outstanding
+operations in every old tab, close all old clients, and reload the updated
+client. A closed legacy tab's session storage cannot be discovered by another
+tab; do not assume such a request migrated.
+
+Supported clients must have localStorage, Web Locks, and secure-context
+browser APIs. On unsupported/nonsecure origins (including ordinary HTTP LAN
+addresses), business mutations fail closed. There is no unsafe fallback.
+The journal is shared only within the same browser profile and origin,
+not across devices, ports, profiles, or cleared browser data. It is not a
+general offline queue. Retry is manual, exact-body and actor-bound. Neither
+recovery nor migration automatically dispatches, prints, refunds or settles.
+Manual reconciliation requires two steps and a fresh matching server state;
+it only dismisses local evidence after operator review, not external payment
+verification or cancellation. Do not clear browser data to bypass a warning.
+
+Full regression (isolated synthetic fixtures):
+`node --test smoke.test.mjs m1a.test.mjs m1b.test.mjs m2b1.test.mjs m2b2.test.mjs m2c1.test.mjs m2c2.test.mjs m2c3.test.mjs m2d1a.test.mjs m2d1b.test.mjs`.
