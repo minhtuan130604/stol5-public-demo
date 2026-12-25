@@ -18,6 +18,113 @@ const tag=(s)=>'<span class="tag '+s+'">'+names[s]+'</span>';
 let view=['tables','floor','kitchen','cash','history','report','admin'].includes(location.hash.slice(1))?location.hash.slice(1):'floor';
 let mobileOrderTab='menu',mobileCashTab='items',hallFilter='all';
 let state,table=5,category='Супы',subcat='',query='',selected=new Set(),busy=false,toastTimer;
+let refreshInFlight=false,refreshQueued=false,refreshSerial=0,syncReady=false,pendingMutation=null,recoveryBroken=false,reconcileArmed=false;
+const requestSignal=()=>AbortSignal.timeout(7000);
+const recoveryKey='stol5.pendingMutation.v1';
+const oldRecoveryKey='stol5.pendingMutation';
+const uuidPattern=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const newRequestId=()=>{
+ if(globalThis.crypto?.randomUUID)return globalThis.crypto.randomUUID();
+ if(!globalThis.crypto?.getRandomValues)throw Error('Нет криптографического генератора идентификаторов');
+ const b=new Uint8Array(16);globalThis.crypto.getRandomValues(b);b[6]=(b[6]&15)|64;b[8]=(b[8]&63)|128;
+ const h=[...b].map(x=>x.toString(16).padStart(2,'0')).join('');return h.slice(0,8)+'-'+h.slice(8,12)+'-'+h.slice(12,16)+'-'+h.slice(16,20)+'-'+h.slice(20);
+};
+const validVersion=v=>Number.isSafeInteger(v)&&v>=0;
+const validInstance=v=>typeof v==='string'&&v.length>0;
+const validState=s=>s?.apiRevision===25&&s.mutationProtocol===1&&validVersion(s.version)&&validInstance(s.instance)&&typeof s.actor?.id==='string'&&!!s.actor.id&&Array.isArray(s.tables)&&Array.isArray(s.tickets)&&Array.isArray(s.receipts)&&Array.isArray(s.orders);
+const sameActor=(a,b)=>a?.actor?.id===b?.actor?.id;
+function loadPending(){
+ try{
+  // An older interrupted experimental implementation may have stored an
+  // unresolved request in a different format. Never silently discard it.
+  if(sessionStorage.getItem(oldRecoveryKey)!==null){recoveryBroken=true;return null;}
+  const raw=sessionStorage.getItem(recoveryKey);if(raw===null)return null;
+  const item=JSON.parse(raw),payload=JSON.parse(item.body),m=payload.mutation;
+  if(typeof item.actorId!=='string'||!item.actorId||typeof item.body!=='string'||typeof payload.action!=='string'||m?.protocol!==1||!uuidPattern.test(m.requestId)||!validVersion(m.expectedVersion)||!validInstance(m.expectedInstance))throw Error();
+  return {actorId:item.actorId,body:item.body};
+ }catch{recoveryBroken=true;return null;}
+}
+function retainPending(record){
+ // Persist before the request is sent. If storage is unavailable, fail closed.
+ try{sessionStorage.setItem(recoveryKey,JSON.stringify(record));pendingMutation=record;return true;}
+ catch{recoveryBroken=true;flash('Не удалось сохранить запрос. Операция не отправлена.');return false;}
+}
+function clearPending(){
+ try{sessionStorage.removeItem(recoveryKey);pendingMutation=null;reconcileArmed=false;return true;}
+ catch{recoveryBroken=true;flash('Не удалось очистить журнал. Новые операции заблокированы.');return false;}
+}
+function fence(){refreshSerial++;reconcileArmed=false;}
+const dialogStamps=new WeakMap();
+function stamp(){return state&&{instance:state.instance,version:state.version,actorId:state.actor?.id};}
+function openDialog(dialog){if(!dialog)return;dialogStamps.set(dialog,stamp());if(!dialog.open)dialog.showModal();}
+function staleDialog(element){
+ const d=element?.closest?.('dialog'),s=d&&dialogStamps.get(d);
+ if(!s)return false;
+ return !d.open||!state||s.instance!==state.instance||s.version!==state.version||s.actorId!==state.actor?.id;
+}
+function closeMutationDialogs(){
+ let closed=false;
+ for(const d of [notes,tableDialog,historyDialog,cashDialog,variantsDialog,serviceDialog,deliveryDialog,adminDialog]){
+  if(d?.open){d.close();closed=true;}
+ }
+ return closed;
+}
+function cancelStaleDialog(element){
+ if(!staleDialog(element))return false;
+ closeMutationDialogs();flash('Данные изменились. Откройте окно заново.');return true;
+}
+function recoveryMarkup(){
+ if(recoveryBroken)return '<section class="mutation-warning" role="alert"><strong>Журнал операций недоступен</strong><p>Новые операции заблокированы. Проверьте незавершённые операции и хранилище браузера с администратором.</p></section>';
+ if(pendingMutation){
+  const own=pendingMutation.actorId===state?.actor?.id;
+  return '<section class="mutation-warning" role="alert"><strong>Результат операции не подтверждён</strong><p>'+(own?'Сначала проверьте историю и состояние заказа. Новые операции заблокированы.':'В этой вкладке сохранена операция другого сотрудника. Войдите под исходной учётной записью для проверки.')+'</p>'+(own?'<div class="mutation-actions">'+btn('Проверить повторно','mutation-retry','','primary',busy||!syncReady)+btn(reconcileArmed?'Подтвердить сверку':'Сверить вручную','mutation-reconcile','','small',busy||!syncReady)+'</div>'+(reconcileArmed?'<p>Подтверждаю: проверил чеки, заказ и журнал. Не отправлять сохранённую операцию заново. Это не отменяет и не подтверждает оплату в банке.</p>':''):'')+'</section>';
+ }
+ if(!syncReady)return '<section class="mutation-warning" role="status">Нет подтверждённого состояния сервера. Новые операции временно заблокированы.</section>';
+ return '';
+}
+function applyAccepted(next){
+ const {mutationAck,...clean}=next;state=clean;syncReady=true;authScreen=false;
+ if(tableDialog?.open)dialogStamps.set(tableDialog,stamp());
+}
+const confirmedCodes=new Set(['INVALID_MUTATION','STALE_STATE','REQUEST_ID_CONFLICT','MUTATION_LEDGER_FULL','VERSION_EXHAUSTED','MUTATION_REJECTED']);
+function validAck(next,record){
+ if(!validState(next)||next.actor.id!==record.actorId)return false;
+ const m=JSON.parse(record.body).mutation,a=next.mutationAck;
+ return !!a&&a.requestId===m.requestId&&typeof a.replayed==='boolean'&&a.appliedVersion===m.expectedVersion+1&&a.appliedVersion<=next.version&&(a.replayed||next.instance===m.expectedInstance&&next.version===a.appliedVersion);
+}
+async function sendProtected(record,retry=false){
+ try{
+  const r=await fetch('/api/action',{method:'POST',headers:{'Content-Type':'application/json'},body:record.body,signal:requestSignal()});
+  const next=await r.json();
+  if(r.status===401){syncReady=false;closeMutationDialogs();if(receipt?.open)receipt.close();renderLogin(!!next.needsSetup);return {kind:'unknown'};}
+  if(!r.ok){
+   if(!retry&&confirmedCodes.has(next?.code)&&validVersion(next.version)&&validInstance(next.instance)&&[400,409,503].includes(r.status)){
+    if(clearPending())return {kind:'rejected',message:next.error||'Операция отклонена',stale:next.code==='STALE_STATE'};
+   }
+   return {kind:'unknown'};
+  }
+  if(!validAck(next,record)||!state||state.actor?.id!==record.actorId||(next.instance===state.instance&&next.version<state.version))return {kind:'unknown'};
+  if(!clearPending())return {kind:'unknown'};
+  applyAccepted(next);return {kind:'success',replayed:next.mutationAck.replayed};
+ }catch{return {kind:'unknown'};}
+}
+async function retryPendingMutation(){
+ if(busy||authBusy||recoveryBroken||!syncReady||!pendingMutation||pendingMutation.actorId!==state?.actor?.id)return false;
+ busy=true;fence();
+ try{
+  const result=await sendProtected(pendingMutation,true);
+  if(result.kind==='success'){closeMutationDialogs();selected.clear();flash(result.replayed?'Операция уже была выполнена. Проверьте историю.':'Операция подтверждена. Проверьте историю.');return true;}
+  syncReady=false;closeMutationDialogs();flash('Результат не подтверждён. Требуется сверка.');return false;
+ }finally{busy=false;render();void refresh(true);}
+}
+function reconcilePending(){
+ if(busy||!syncReady||recoveryBroken||pendingMutation?.actorId!==state?.actor?.id||!pendingMutation)return;
+ if(!reconcileArmed){reconcileArmed=true;render();return;}
+ // Explicit reconciliation only. Never resend or create a compensating sale here.
+ if(clearPending()){closeMutationDialogs();selected.clear();flash('Сверка отмечена. Сохранённый запрос не отправлен.');}
+ render();
+}
+pendingMutation=loadPending();
 function flash(msg){const node=document.querySelector('#toast');node.textContent=msg;node.hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>node.hidden=true,3200);}
 function heading(kicker,title,sub){return '<section class="intro page-intro"><div><p class="eyebrow">'+kicker+'</p><h1>'+title+'</h1></div><p class="page-description">'+sub+'</p></section>'}
 function side(title,label,html,extra=''){return '<aside class="panel side" id="order-panel"><div class="section-head"><div class="eyebrow">'+label+'</div><h2>'+title+'</h2></div>'+html+extra+'</aside>'}
@@ -77,7 +184,7 @@ function showTables(edit){
  tableDialog.innerHTML='<div class="dialog-head"><h2>'+(edit?'Настройка столов':'Выберите стол')+'</h2>'+btn('Закрыть','table-close','','small')+'</div>'+
  (edit?'<p class="note-help">Удалять можно только свободные столы. История заказов сохранится.</p><form id="table-form" class="inline-form"><label>Номер стола<input name="number" type="number" min="1" max="999" required inputmode="numeric" placeholder="Например, 12"></label><button class="primary" type="submit">Добавить</button></form>':'')+
  '<input id="table-search" class="field" type="search" aria-label="Поиск стола" placeholder="Поиск по номеру" autocomplete="off"><div id="table-entries" class="'+(edit?'manage-grid':'picker-grid')+'">'+tableEntries()+'</div><p class="dialog-feedback" id="table-feedback" role="status"></p>';
- tableDialog.showModal();
+ openDialog(tableDialog);
 }
 function eventRows(events=[]){
  return events.map(e=>e.kind==='discount'?'<div class="line"><span><strong>'+(e.percent?'Скидка '+e.percent+'%':'Скидка отменена')+'</strong><small>'+dateTime(e.at)+' · '+esc(e.actor?.name||'')+'</small><small>'+esc(e.reason)+' · '+e.items.length+' поз.</small></span><b>'+money(e.amount)+'</b></div>':'<div class="line"><span><strong>'+ (e.kind==='cancel'?'Отмена блюд':e.kind==='merge'?'Объединение столов':e.kind==='split'?'Разделение заказа':'Перенос стола')+'</strong><small>'+dateTime(e.at)+' · '+esc(e.actor?.name||'')+'</small>'+(e.kind==='cancel'?'<small>'+esc(e.reason)+'</small>'+e.items.map(i=>'<small>− '+esc(i.name)+' · '+serviceName(i.service)+'</small>').join(''):'<small>'+tableName(e.from)+' → '+tableName(e.to)+'</small>')+'</span>'+(e.kind==='cancel'?'<b>− '+money(sum(e.items))+'</b>':'')+'</div>').join('');
@@ -112,13 +219,13 @@ function openOrder(id,mode='detail'){
  const header='<div class="dialog-head"><h2 id="history-title">'+(mode==='refund'?'Возврат · ':'Заказ · ')+placeName(o)+'</h2>'+btn('Закрыть','history-close','','small')+'</div><p class="note-help">'+dateTime(o.at)+' · '+orderNo(o)+' · '+(mode==='refund'?'ДЕМО, деньги не списываются и не возвращаются':orderStatus(o))+'</p>';
  if(o.source==='yandex'&&o.fulfillment==='ready'){
   historyDialog.innerHTML=header+'<div class="history-totals delivery-history"><div><small>Сумма по меню</small><strong>'+money(o.listedAmount)+'</strong></div><div><small>Статус</small><strong>Готов</strong></div></div><p class="note-help">Оплата и возвраты ведутся в Яндекс Еда. В кассе Stol 5 платёж не зарегистрирован.</p><section class="panel">'+rows+'</section>';
-  if(!historyDialog.open)historyDialog.showModal();return;
+  openDialog(historyDialog);return;
  }
  historyDialog.innerHTML=header+(mode==='refund'?
  '<form id="refund-form" data-id="'+esc(o.id)+'">'+btn('Выбрать всё','refund-all','','small')+'<section class="panel refund-items">'+rows+'</section><label class="reason-label">Причина возврата<input name="reason" class="field" maxlength="120" required placeholder="Например, ошибка в заказе"></label><p class="dialog-feedback" id="refund-feedback" role="status"></p><div class="total"><span>К возврату</span><strong id="refund-total">'+money(0)+'</strong></div><div class="pay-buttons">'+btn('Назад','history-open',o.id,'secondary')+'<button class="primary" type="submit" disabled>Подтвердить (демо)</button></div></form>':
  '<div class="history-totals"><div><small>Оплачено</small><strong>'+money(o.amount)+'</strong></div><div><small>Возвращено</small><strong>'+money(returned(o))+'</strong></div><div><small>После возвратов</small><strong>'+money(o.amount-returned(o))+'</strong></div></div><section class="panel"><div class="section-head"><b>Позиции</b></div>'+rows+'</section><details class="panel history-ops"><summary>Оплаты · '+o.payments.length+'</summary>'+payments+'</details>'+(refunds?'<details open class="panel history-ops"><summary>Возвраты · '+o.refunds.length+'</summary>'+refunds+'</details>':'')+
  (o.events?.length?'<details open class="panel history-ops"><summary>Изменения заказа · '+o.events.length+'</summary>'+eventRows(o.events)+'</details>':'')+(returned(o)<o.amount&&o.source!=='yandex'&&canRefund()?btn('Оформить возврат (демо)','refund-open',o.id,'secondary'):''));
- if(!historyDialog.open)historyDialog.showModal();
+ openDialog(historyDialog);
 }
 function updateRefund(form){
  const checked=[...form.querySelectorAll('input[name="unit"]:checked')];
@@ -148,7 +255,7 @@ function menuControls(){
 function showVariants(id){
  const m=state.catalog.find(x=>x.id===id);if(!m)return;
  variantsDialog.innerHTML='<div class="dialog-head"><h2 id="variant-title">'+esc(m.name)+'</h2>'+btn('Закрыть','variant-close','','small')+'</div><p class="note-help">'+esc(m.desc||'Выберите вариант')+'</p><div class="variant-choices">'+m.variants.filter(v=>v.active!==false).map(v=>btn('<span>'+esc(v.label)+viLine('',v.labelVi)+'</span><b>'+money(v.price)+' &nbsp; +</b>','variant-add',v.id,'variant-choice')).join('')+'</div><p id="variant-error" class="dialog-feedback" role="status"></p>';
- variantsDialog.showModal();
+ openDialog(variantsDialog);
 }
 function menuCards(){
  if(state.catalog)return catalogMenu();
@@ -203,7 +310,7 @@ function kitchenDetails(key){
  const first=jobs[0],batches=Map.groupBy(jobs,t=>t.batchGroup||t.id);
  const detail=[...batches.values()].map((batch,i)=>'<section class="ticket-batch"><div class="batch-time">'+(batch[0].kind?noticeTitle(batch[0]):i===0?'Первый заказ':'Дозаказ')+' · '+dateTime(batch[0].at)+(batch[0].actor?' · '+esc(batch[0].actor.name):'')+'</div>'+batch.map(j=>j.kind?noticeHtml(j):'<div class="ticket-heading '+(j.service==='away'?'away':'')+'"><b>'+serviceName(j.service)+'</b><small>'+ticketNo(j)+'</small></div>'+groupedKitchenLines(j.lines)).join('')+'<div class="bottom">'+btn('Повторная печать','ticket-group',batch[0].id,'secondary')+'</div></section>').join('');
  historyDialog.innerHTML='<div class="dialog-head"><h2 id="history-title">'+placeName(first)+'</h2>'+btn('Закрыть','history-close','','small')+'</div><p class="note-help">'+orderNo(first)+' · '+dateTime(first.at)+' МСК · '+(kitchenActive(first)?'Открыт':'Архив')+'</p><div class="panel kitchen-detail">'+detail+'</div>';
- if(!historyDialog.open)historyDialog.showModal();
+ openDialog(historyDialog);
 }
 let kitchenPage=0;
 function kitchen(){
@@ -272,21 +379,23 @@ function authLayout(locked){
 }
 function renderLogin(setup){
  if(authScreen)return;
- authScreen=true;state=undefined;authLayout(true);
+ fence();syncReady=false;closeMutationDialogs();if(receipt?.open)receipt.close();
+ authScreen=true;state=undefined;selected.clear();staff=[];staffLoaded=false;customSerial++;customPending=false;analyticsCustom=null;appliedDates=null;authLayout(true);
  root.innerHTML='<section class="auth-card"><div class="auth-logo">5</div><p class="eyebrow">СТОЛ 5 · ЛОКАЛЬНОЕ ДЕМО</p><h1>'+(setup?'Первичная настройка':'Вход в систему')+'</h1><p class="note-help">'+(setup?'Создайте аккаунт владельца на этом компьютере. Пароль не будет показан другим сотрудникам.':'Введите свой логин и пароль.')+'</p><form id="auth-form" data-mode="'+(setup?'setup':'login')+'">'+
  (setup?'<label>Имя владельца<input class="field" name="name" required maxlength="60" placeholder="Например, Туан"></label>':'')+'<label>Логин<input class="field" name="login" required minlength="3" maxlength="30" autocomplete="username" placeholder="owner"></label><label>Пароль<input class="field" name="password" type="password" required '+(setup?'minlength="8" autocomplete="new-password"':'autocomplete="current-password"')+' maxlength="128" placeholder="Не менее 8 символов"></label><p class="dialog-feedback" id="auth-error" role="status"></p><button class="primary" type="submit">'+(setup?'Создать аккаунт':'Войти')+'</button></form></section>';
 }
 async function authSubmit(form){
- if(authBusy)return;authBusy=true;
+ if(authBusy||busy)return;authBusy=true;fence();syncReady=false;
  try{
   const data={login:form.elements.login.value,password:form.elements.password.value,name:form.elements.name?.value};
-  const r=await fetch('/api/'+form.dataset.mode,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}),body=await r.json();
+  const r=await fetch('/api/'+form.dataset.mode,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data),signal:requestSignal()}),body=await r.json();
   if(!r.ok)throw Error(body.error||'Ошибка входа');
-  authScreen=false;staffLoaded=false;staff=[];state=undefined;view=body.user?.role==='owner'?'admin':'floor';adminTab='report';selected.clear();history.replaceState(null,'','#'+view);await refresh();
+  authScreen=false;staffLoaded=false;staff=[];state=undefined;view=body.user?.role==='owner'?'admin':'floor';adminTab='report';selected.clear();history.replaceState(null,'','#'+view);authBusy=false;await refresh(true);
  }catch(e){const error=document.querySelector('#auth-error');if(error)error.textContent=e.message;}finally{authBusy=false;}
 }
 async function logout(){
- try{const r=await fetch('/api/logout',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});if(!r.ok)throw Error();authScreen=false;staffLoaded=false;staff=[];selected.clear();analyticsPeriod='day';analyticsCustom=null;appliedDates=null;reportDates={start:'',end:''};shiftDate='';customSerial++;customPending=false;customError='';customAttempt='';history.replaceState(null,'','#');await refresh();}catch{flash('Не удалось выйти');}
+ if(busy||authBusy)return;authBusy=true;fence();syncReady=false;
+ try{const r=await fetch('/api/logout',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}',signal:requestSignal()});if(!r.ok)throw Error();authScreen=false;staffLoaded=false;staff=[];selected.clear();analyticsPeriod='day';analyticsCustom=null;appliedDates=null;reportDates={start:'',end:''};shiftDate='';customSerial++;customPending=false;customError='';customAttempt='';history.replaceState(null,'','#');closeMutationDialogs();if(receipt?.open)receipt.close();state=undefined;authBusy=false;await refresh(true);}catch{flash('Не удалось выйти');}finally{authBusy=false;void refresh(true);}
 }
 const shiftMethods=['cash','card','sbp','transfer'];
 function shiftTotals(s){
@@ -313,7 +422,7 @@ function shiftDialog(action){
  const title=({'shift-open':'Открыть смену','shift-expense':'Расход из кассы','shift-close':'Закрыть смену'})[action];
  const label=action==='shift-open'?'Наличные на начало, ₽':action==='shift-expense'?'Сумма расхода, ₽':'Фактически в кассе, ₽';
  adminDialog.innerHTML='<form id="shift-form" data-action="'+action+'" data-id="'+esc(s?.id||'')+'"><div class="dialog-head"><h2>'+title+'</h2>'+btn('Закрыть','admin-close','','small')+'</div>'+(action==='shift-close'?'<div class="total"><span>Расчётный остаток</span><strong>'+money(shiftTotals(s).expectedCash)+'</strong></div><p class="note-help">Внесите фактическую сумму. При расхождении укажите причину. Отчёт будет сохранён.</p>':'')+'<label>'+label+'<input name="amount" class="field" inputmode="decimal" required placeholder="0,00"></label>'+(action!=='shift-open'?'<label>'+(action==='shift-expense'?'Причина расхода':'Причина расхождения (если есть)')+'<input name="reason" class="field" maxlength="120" '+(action==='shift-expense'?'required':'')+'></label>':'')+'<p class="dialog-feedback" id="admin-error" role="status"></p><button class="primary" type="submit">'+title+'</button></form>';
- adminDialog.showModal();
+ openDialog(adminDialog);
 }
 let discountContext;
 function updateDiscount(form){
@@ -343,7 +452,7 @@ function discountDialog(scope='choose'){
  const editing=scope==='edit';if(editing)scope='selected';
  if(scope==='choose'||scope==='all'&&!canWhole||scope==='selected'&&!canSelect){
    adminDialog.innerHTML='<div class="dialog-head"><h2>Скидка</h2>'+btn('Закрыть','admin-close','','small')+'</div><p class="note-help">'+placeName(t)+' · '+orderNo(t)+'</p><div class="discount-scope">'+(discounted.length?btn('<b>Изменить или снять скидку</b><small>'+discounted.length+' поз. · − '+money(savedSum(discounted))+'</small>','discount-open','edit','discount-entry',!canSelect):'')+btn('<b>На весь заказ</b><small>Все позиции одним процентом</small>','discount-open','all','secondary',!canWhole)+btn('<b>На отдельные блюда</b><small>Выберите нужные порции</small>','discount-open','selected','secondary',!canSelect)+'</div>'+(!canSelect?'<p class="note-help">'+(locked?'Сначала завершите ожидающую оплату. Оплаченные позиции не изменяются.':t.items.some(i=>i.payment==='paid')?'Оплаченные позиции не изменяются.':'Отправьте блюда на кухню, чтобы применить скидку.')+'</p>':!canWhole?'<p class="note-help">Скидка на весь заказ доступна после отправки всех блюд и до первой оплаты. Можно изменить неоплаченные порции.</p>':'');
-   if(!adminDialog.open)adminDialog.showModal();return;
+   openDialog(adminDialog);return;
  }
  const items=scope==='all'?eligible:editing?discounted:eligible.filter(i=>selected.has(i.id));
  const presets=Object.entries(state.discountPresets||{}).filter(([k,v])=>v>0&&discountLabels[k]);
@@ -355,20 +464,20 @@ function discountDialog(scope='choose'){
  const checked=new Set(items.map(i=>i.id)),seen={};
  const picker=scope==='selected'?'<div class="bulk-toolbar">'+btn('Выбрать всё','discount-select','all','small')+btn('Снять выбор','discount-select','none','small')+'</div><div class="operation-items compact-pick">'+eligible.map(i=>'<label class="line choice"><input type="checkbox" name="discountUnit" value="'+esc(i.id)+'" '+(checked.has(i.id)?'checked':'')+'><span><b>'+esc(i.name)+'</b>'+viLine(i.name,i.nameVi)+'<small>Порция №'+(seen[i.name]=(seen[i.name]||0)+1)+' · '+serviceName(i.service)+'</small></span>'+priceMarkup(i)+'</label>').join('')+'</div>':'';
  adminDialog.innerHTML='<form id="discount-form"><div class="dialog-head"><h2>'+(editing?'Изменить скидку':scope==='all'?'Скидка на весь заказ':'Скидка на отдельные блюда')+'</h2>'+btn('Назад','discount-open','choose','small')+btn('Закрыть','admin-close','','small')+'</div><p class="note-help">'+placeName(t)+' · <span id="discount-count">'+items.length+' поз. · '+money(discountContext.base)+'</span></p>'+picker+'<div class="line discount-current"><span>Текущая сумма</span><b id="discount-current">'+money(sum(items))+'</b></div><div class="discount-presets">'+presets.map(([k,v])=>btn(esc(discountLabels[k])+' · '+v+'%','discount-preset',k,'small')).join('')+'</div><input name="preset" type="hidden" value="custom"><label>Новый размер скидки, %<input class="field" id="discount-percent" name="percent" type="number" step="1" inputmode="numeric" min="0" max="100" required placeholder="0–100" value="'+existing+'"></label><label>Причина<input class="field" id="discount-reason" name="reason" maxlength="120" required value="'+esc(priorReason)+'" placeholder="Например, скидка сотруднику"></label><p class="note-help">Новый процент заменяет предыдущий. Скидка рассчитывается от исходной цены.</p><div class="discount-preview"><div><small>Новая скидка</small><strong id="discount-saving"></strong></div><div><small>Новая сумма к оплате</small><strong id="discount-net"></strong></div></div><p id="admin-error" class="dialog-feedback" role="status"></p><div class="discount-editor-actions"><button type="button" class="secondary discount-remove" id="discount-remove" data-action="discount-preset" data-id="remove">Снять скидку</button><button class="primary" type="submit">Сохранить скидку</button></div></form>';
- if(!adminDialog.open)adminDialog.showModal();updateDiscount(adminDialog.querySelector('#discount-form'));
+ openDialog(adminDialog);updateDiscount(adminDialog.querySelector('#discount-form'));
 }
 function discountSettings(){
  if(!owner())return;
  adminDialog.innerHTML='<form id="discount-settings-form"><div class="dialog-head"><h2>Настройка скидок</h2>'+btn('Закрыть','admin-close','','small')+'</div><p class="note-help">Быстрые скидки для кассира. 0% скрывает кнопку на кассе. Изменения не затронут старые позиции и чеки.</p>'+Object.entries(discountLabels).map(([k,label])=>'<label class="discount-setting-row">'+esc(label)+'<input class="field" name="'+k+'" type="number" step="1" min="0" max="100" inputmode="numeric" required value="'+(state.discountPresets?.[k]??0)+'"></label>').join('')+'<p class="dialog-feedback" id="admin-error" role="status"></p><button class="primary" type="submit">Сохранить</button></form>';
- adminDialog.showModal();
+ openDialog(adminDialog);
 }
 function transferDialog(){
  const t=state.tables.find(t=>t.id===table),items=t?.items.filter(i=>selected.has(i.id)&&i.payment==='unpaid'&&i.kitchen==='sent');if(!items?.length)return;
- adminDialog.innerHTML='<form id="transfer-form" data-table="'+t.id+'" data-amount="'+sum(items)+'" data-ids="'+esc(JSON.stringify(items.map(i=>i.id)))+'"><div class="dialog-head"><h2>Банковский перевод</h2>'+btn('Закрыть','admin-close','','small')+'</div><div class="total"><span>К сверке</span><strong>'+money(sum(items))+'</strong></div><p class="note-help">Это запись о переводе, а не подтверждение банка. Владелец проверит поступление.</p><label>Номер операции или комментарий (необязательно)<input class="field" name="ref" maxlength="120"></label><p class="dialog-feedback" id="admin-error" role="status"></p><button class="primary" type="submit">Записать перевод</button></form>';adminDialog.showModal();
+ adminDialog.innerHTML='<form id="transfer-form" data-table="'+t.id+'" data-amount="'+sum(items)+'" data-ids="'+esc(JSON.stringify(items.map(i=>i.id)))+'"><div class="dialog-head"><h2>Банковский перевод</h2>'+btn('Закрыть','admin-close','','small')+'</div><div class="total"><span>К сверке</span><strong>'+money(sum(items))+'</strong></div><p class="note-help">Это запись о переводе, а не подтверждение банка. Владелец проверит поступление.</p><label>Номер операции или комментарий (необязательно)<input class="field" name="ref" maxlength="120"></label><p class="dialog-feedback" id="admin-error" role="status"></p><button class="primary" type="submit">Записать перевод</button></form>';openDialog(adminDialog);
 }
 function transferReview(tab,id,status){
  const x=state.tables.find(t=>t.id===tab)?.sales.find(x=>x.id===id&&x.status==='pending'&&x.method==='transfer');if(!x)return;
- adminDialog.innerHTML='<div class="dialog-head"><h2>Сверка перевода</h2>'+btn('Закрыть','admin-close','','small')+'</div><p>Проверьте выписку банка: '+money(x.amount)+' · '+tableName(tab)+'</p><p class="note-help">'+(status==='paid'?'Подтвердите только фактически полученный перевод.':'Позиции снова станут доступны к оплате.')+'</p><p class="dialog-feedback" id="admin-error"></p><button class="primary" data-action="transfer-review-submit" data-table="'+tab+'" data-sale="'+esc(id)+'" data-status="'+status+'">'+(status==='paid'?'Подтвердить получение':'Перевод не получен')+'</button>';adminDialog.showModal();
+ adminDialog.innerHTML='<div class="dialog-head"><h2>Сверка перевода</h2>'+btn('Закрыть','admin-close','','small')+'</div><p>Проверьте выписку банка: '+money(x.amount)+' · '+tableName(tab)+'</p><p class="note-help">'+(status==='paid'?'Подтвердите только фактически полученный перевод.':'Позиции снова станут доступны к оплате.')+'</p><p class="dialog-feedback" id="admin-error"></p><button class="primary" data-action="transfer-review-submit" data-table="'+tab+'" data-sale="'+esc(id)+'" data-status="'+status+'">'+(status==='paid'?'Подтвердить получение':'Перевод не получен')+'</button>';openDialog(adminDialog);
 }
 function printShift(id){
  const s=state.shifts.find(s=>s.id===id&&s.closedAt);if(!s)return;const t=s.summary;
@@ -382,9 +491,10 @@ async function loadCustomReport(force=false){
  customAttempt=key;customPending=true;customError='';const serial=++customSerial;
  render();
  try{
-   const r=await fetch('/api/analytics?'+query,{cache:'no-store'}),data=await r.json();
+   const r=await fetch('/api/analytics?'+query,{cache:'no-store',signal:requestSignal()}),data=await r.json();
    if(serial!==customSerial||!owner()||analyticsPeriod!=='custom')return;
    if(!r.ok)throw Error(data.error||'Не удалось загрузить отчёт');
+   if(data.instance!==state?.instance||data.version!==state?.version){customAttempt='';return;}
    if(data.current?.start!==appliedDates.start||data.current?.end!==appliedDates.end)throw Error('Период изменился. Повторите запрос.');
    analyticsCustom=data;
  }catch(e){if(serial===customSerial)customError=e.message;}
@@ -454,7 +564,7 @@ function attendanceEditor(kind,id=''){
  adminDialog.innerHTML='<form id="attendance-form" data-id="'+esc(id)+'" data-kind="'+kind+'"><div class="dialog-head"><h2>'+ (kind==='plan'?'Смена по графику':'Фактические часы')+'</h2>'+btn('Закрыть','admin-close','','small')+'</div>'+
  (r?'<p><b>'+esc(r.name)+'</b> · '+esc(r.job)+'</p>':'<label>Сотрудник / имя вручную<input class="field" name="name" maxlength="60" placeholder="Например, Линь"></label><label>Должность<input class="field" name="job" maxlength="40" placeholder="Повар, официант"></label>'+(eligible.length?'<details class="menu-extra"><summary>Или выбрать аккаунт сотрудника</summary><div class="staff-pick"><label><input type="radio" name="employee" value="" checked> Вручную</label>'+eligible.map(u=>'<label><input type="radio" name="employee" value="'+esc(u.id)+'"> '+esc(u.name)+' · '+esc(roleLabel[u.role]||u.role)+'</label>').join('')+'</div></details>':''))+
  '<div class="admin-fields"><label class="full">Начало · МСК<input class="field" type="datetime-local" name="start" required value="'+esc(existingStart)+'"></label><label class="full">Конец · МСК<input class="field" type="datetime-local" name="end" required value="'+esc(existingEnd)+'"></label></div><label>'+(r?'Причина изменения':'Примечание (необязательно)')+'<input class="field" name="note" maxlength="160" '+(r?'required':'')+'></label><p class="note-help">'+(kind==='plan'?'Запланированные часы не начисляются автоматически.':'Введите фактически отработанное время.')+'</p><p id="admin-error" class="dialog-feedback" role="status"></p><button class="primary" type="submit">Сохранить</button></form>';
- adminDialog.showModal();
+ openDialog(adminDialog);
 }
 const adminIcons={report:'<path d="M4 19h16M6 16v-5m6 5V5m6 11V8"/>',shifts:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l4 2"/>',menu:'<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8m-8 4h8m-8 4h5"/>',staff:'<circle cx="12" cy="7" r="3"/><path d="M5 21v-2a7 7 0 0 1 14 0v2"/>',history:'<path d="M4 12a8 8 0 1 0 2-5L3 10m0-6v6h6m3-3v5l4 2"/>'};
 function adminPage(){
@@ -476,23 +586,24 @@ function variantEditor(v={}){
 function menuEditor(id=''){
  const p=state.catalog.find(p=>p.id===id)||{variants:[{}],cat:state.menuGroups?.[0]||''};
  adminDialog.innerHTML='<form id="menu-form" data-id="'+esc(id)+'"><div class="dialog-head compact-dialog-head"><h2 id="admin-title">'+(id?'Редактировать блюдо':'Новое блюдо')+'</h2>'+btn('Закрыть','admin-close','','small')+'</div><div class="admin-fields compact-menu-fields"><label class="full">Название (RU)<input name="name" class="field" maxlength="100" required value="'+esc(p.name||'')+'"></label><label class="full">Название (VI)<input name="nameVi" class="field" maxlength="100" value="'+esc(p.nameVi||'')+'"></label><label>Категория<input name="cat" class="field" maxlength="60" required list="menu-categories" value="'+esc(p.cat||'')+'"><datalist id="menu-categories">'+state.menuGroups.map(x=>'<option value="'+esc(x)+'">').join('')+'</datalist></label><label class="admin-check compact-active"><input type="checkbox" name="active" '+(p.active!==false?'checked':'')+'> В продаже</label></div><details class="menu-extra"><summary>Подкатегория и описание</summary><label>Подкатегория<input name="sub" class="field" maxlength="60" value="'+esc(p.sub||'')+'"></label><label>Описание<input name="desc" class="field" maxlength="300" value="'+esc(p.desc||'')+'"></label></details><div class="variant-heading"><h3>Варианты и цена</h3>'+btn('＋ Вариант','menu-variant','','small')+'</div><div id="admin-variants">'+p.variants.map(variantEditor).join('')+'</div><p class="dialog-feedback" id="admin-error" role="status"></p><div class="menu-save-bar"><button type="submit" class="primary">Сохранить</button></div></form>';
- adminDialog.showModal();
+ openDialog(adminDialog);
 }
 async function loadStaff(){
- try{const r=await fetch('/api/users');if(!r.ok)throw Error('Не удалось загрузить сотрудников');staff=(await r.json()).users;staffLoaded=true;if(view==='admin'&&['staff','shifts'].includes(adminTab))render();}catch(e){flash(e.message);}
+ const serial=refreshSerial,identity=state?.actor?.id,instance=state?.instance;
+ try{const r=await fetch('/api/users',{signal:requestSignal()});if(!r.ok)throw Error('Не удалось загрузить сотрудников');const data=await r.json();if(serial!==refreshSerial||!owner()||state?.actor?.id!==identity||state?.instance!==instance)return;staff=data.users;staffLoaded=true;if(view==='admin'&&['staff','shifts'].includes(adminTab))render();}catch(e){if(serial===refreshSerial)flash(e.message);}
 }
 function staffEditor(id=''){
  const u=staff.find(x=>x.id===id);
  adminDialog.innerHTML='<form id="staff-form" data-id="'+esc(id)+'"><div class="dialog-head"><h2 id="admin-title">'+(u?'Настройка сотрудника':'Новый сотрудник')+'</h2>'+btn('Закрыть','admin-close','','small')+'</div>'+
  (u?'<strong>'+esc(u.name)+'</strong><p class="note-help">'+esc(u.login)+' · '+esc(u.role)+'</p>':'<label>Имя<input name="name" class="field" required maxlength="60"></label><label>Логин<input name="login" class="field" minlength="3" maxlength="30" required></label><label>Роль<select class="field" name="role"><option value="waiter">Официант</option><option value="cashier">Кассир</option><option value="manager">Менеджер</option></select></label>')+
  '<label>'+(u?'Новый пароль (необязательно)':'Пароль (от 8 символов)')+'<input name="password" class="field" type="password" minlength="8" maxlength="128" autocomplete="new-password" '+(u?'':'required')+'></label><label class="admin-check"><input type="checkbox" name="refund" '+(!u||u.refund?'checked':'')+'> Разрешить возврат</label>'+(u?'<label class="admin-check"><input type="checkbox" name="active" '+(u.active?'checked':'')+'> Аккаунт активен</label>':'')+'<p class="dialog-feedback" id="admin-error" role="status"></p><button class="primary" type="submit">Сохранить</button></form>';
- adminDialog.showModal();
+ openDialog(adminDialog);
 }
 async function submitStaff(form){
- if(busy)return;busy=true;
+ if(busy||authBusy||pendingMutation||recoveryBroken||!syncReady)return;busy=true;fence();
  try{
   const e=form.elements,id=form.dataset.id,input=id?{action:'update',id,password:e.password.value,refund:e.refund.checked,active:e.active.checked}:{action:'add',name:e.name.value,login:e.login.value,role:e.role.value,password:e.password.value,refund:e.refund.checked};
-  const r=await fetch('/api/users',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(input)}),res=await r.json();if(!r.ok)throw Error(res.error);
+  const r=await fetch('/api/users',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(input),signal:requestSignal()}),res=await r.json();if(!r.ok)throw Error(res.error);
   staff=res.users;staffLoaded=true;adminDialog.close();
  }catch(e){adminDialog.querySelector('#admin-error').textContent=e.message;}finally{busy=false;render();}
 }
@@ -510,7 +621,7 @@ function render(){
  const expanded=new Set([...root.querySelectorAll?.('details[data-keep-open][open]')||[]].map(el=>el.id));
  const offsets=['menu-cats','menu-subs','menu-grid','order-scroll','order-panel','cash-items-panel','admin-categories'].map(id=>{const el=document.querySelector('#'+id);return [id,el?.scrollLeft||0,el?.scrollTop||0];});
  const content=view==='admin'?adminPage():view==='report'?reportPage():view==='tables'?hall():view==='kitchen'?kitchen():view==='history'?ordersHistory():!t?tables()+'<section class="panel empty">Добавьте первый стол в настройках.</section>':view==='cash'?cash(t):floor(t);
- root.innerHTML=staffWorkBar()+content;
+ root.innerHTML=recoveryMarkup()+staffWorkBar()+content;
  for(const id of expanded){const el=document.querySelector('#'+id);if(el)el.open=true;}
  for(const [id,x,y] of offsets){const el=document.querySelector('#'+id);if(el){el.scrollLeft=x;el.scrollTop=y;}}
  if(search){const input=document.querySelector('#'+search.id);input?.focus({preventScroll:true});if(input&&Number.isInteger(search.selectionStart))input.setSelectionRange(search.selectionStart,search.selectionEnd);}
@@ -541,7 +652,7 @@ function showCash(){
  if(!chosen?.length||t.sales.some(s=>s.status==='pending'&&s.method!=='transfer')||busy)return;
  cashContext={table:t.id,ids:chosen.map(i=>i.id),amount:sum(chosen)};
  cashDialog.innerHTML='<form id="cash-form"><div class="dialog-head"><h2 id="cash-title">Наличные</h2>'+btn('Закрыть','cash-close','','small')+'</div><p class="note-help">'+tableName(t.id)+' · выбрано '+chosen.length+' поз.</p><div class="total"><span>К оплате</span><strong>'+money(cashContext.amount)+'</strong></div><label class="reason-label">Получено от гостя<input name="received" id="cash-received" class="field" type="text" inputmode="decimal" autocomplete="off" maxlength="18" placeholder="Например, 6000"></label>'+btn('Без сдачи','cash-exact','','small')+'<div class="cash-change total"><span>Сдача</span><strong id="cash-change" aria-live="polite">—</strong></div><p id="cash-error" class="dialog-feedback" role="status"></p><button class="primary" type="submit" disabled>Подтвердить (демо)</button></form>';
- cashDialog.showModal();cashDialog.querySelector('#cash-received').focus();
+ openDialog(cashDialog);cashDialog.querySelector('#cash-received').focus();
 }
 function showReceipt(id,reprint=false){
  let s=state.receipts.find(s=>s.id===id);
@@ -583,7 +694,7 @@ function orderActions(mode='choose'){
   body+='<form id="order-operation" data-mode="cancel" data-table="'+t.id+'" data-order="'+esc(t.orderId)+'"><p class="note-help">Отмените только неоплаченные отправленные порции. Для кухни будет создан талон отмены.</p><div class="bulk-toolbar">'+btn('Выбрать всё','cancel-select','all','small')+btn('Снять выбор','cancel-select','none','small')+'<small id="cancel-count">0 / '+items.length+'</small></div><div class="operation-items compact-pick">'+items.map(i=>'<label class="line choice"><input type="checkbox" name="cancelUnit" value="'+esc(i.id)+'"><span><b>'+esc(i.name)+'</b>'+viLine(i.name,i.nameVi)+'<small>Порция №'+(seen[i.name]=(seen[i.name]||0)+1)+' · '+serviceName(i.service)+'</small>'+(i.note?'<small>'+esc(i.note)+'</small>':'')+'</span><b>'+money(i.price)+'</b></label>').join('')+'</div><label>Причина отмены<input class="field" name="reason" minlength="1" maxlength="120" required placeholder="Например, гость отказался"></label><p class="dialog-feedback" id="admin-error"></p><button class="primary" type="submit" disabled>Отменить выбранное</button></form>';
  }
  adminDialog.innerHTML='<div class="dialog-head"><h2>'+title+'</h2>'+btn('Закрыть','admin-close','','small')+'</div>'+body;
- if(!adminDialog.open)adminDialog.showModal();
+ openDialog(adminDialog);
 }
 function updateCancel(form){
  const boxes=[...form.querySelectorAll('[name="cancelUnit"]')],n=boxes.filter(i=>i.checked).length;
@@ -608,7 +719,7 @@ function updateSplit(form){
 function openDelivery(){
  if(busy||!deliveryDialog)return;
  deliveryDialog.innerHTML='<form id="delivery-form"><div class="delivery-header"><span class="delivery-icon" aria-hidden="true">Я</span><div><p class="eyebrow">ДОСТАВКА</p><h2 id="delivery-title">Новый заказ Яндекс Еда</h2></div>'+btn('×','delivery-close','','delivery-close')+'</div><p class="note-help">Введите номер заказа из приложения Яндекс Еда. Заказ появится отдельно от столов и будет помечен «С собой».</p><label class="reason-label">Номер заказа<input id="delivery-ref" class="field" name="ref" maxlength="40" required autocomplete="off" placeholder="Например, 123456"></label><div class="delivery-info"><span>Тип заказа</span><b>Доставка · С собой</b></div><p class="dialog-feedback" id="delivery-error" role="status"></p><div class="pay-buttons"><button type="button" class="secondary" data-action="delivery-close">Отмена</button><button type="submit" class="primary">Создать заказ</button></div></form>';
- deliveryDialog.showModal();deliveryDialog.querySelector('#delivery-ref')?.focus();
+ openDialog(deliveryDialog);deliveryDialog.querySelector('#delivery-ref')?.focus();
 }
 function openService(dish=null){
  const t=state.tables.find(x=>x.id===table);
@@ -621,7 +732,7 @@ function openService(dish=null){
  (orderMode?'<p class="note-help">Выберите подачу для всех ещё не отправленных и новых блюд. Уже отправленные на кухню позиции не изменятся.</p>'+options(t.defaultService||'here','default-service'):
  '<p class="note-help">Выберите, как подать каждую порцию. На кухне один заказ будет разделён на понятные группы: в зале и с собой.</p><div class="service-bulk">'+btn('Все в зале','service-bulk','here','small')+btn('Все с собой','service-bulk','away','small')+'</div><div class="portion-picker">'+list.map((i,n)=>'<div class="portion-picker-row" data-portion-id="'+esc(i.id)+'"><div><strong>Порция '+(n+1)+'</strong>'+(i.note?'<small>'+esc(i.note)+'</small>':'')+'</div>'+options(i.service||'here','service-'+i.id)+'</div>').join('')+'</div>')+
  '<p class="dialog-feedback" id="service-error" role="status"></p><button class="primary" type="submit">Сохранить</button></form>';
- serviceDialog.showModal();
+ openDialog(serviceDialog);
 }
 function editNotes(dish,requestedMode=null){
  const t=state.tables.find(t=>t.id===table);
@@ -639,7 +750,7 @@ function editNotes(dish,requestedMode=null){
  (mode==='individual'?'<p class="note-help">Укажите пожелания для нужной порции. Примечания других порций сохранятся.</p>'+(!mixedService?btn('Один комментарий для выбранного количества','notes-common',dish,'small'):'')+'<div class="note-fields">'+units.map((i,n)=>'<label><span>Порция №'+(n+1)+' · '+serviceName(i.service)+'</span><input data-note-id="'+i.id+'" type="text" maxlength="120" placeholder="Например: без лука" value="'+esc(i.note||'')+'"></label>').join('')+'</div>':
  '<p class="note-help">Выберите, сколько из '+units.length+' порций нужно приготовить с этим пожеланием. Количество писать в комментарии не нужно.</p><div class="note-fields"><label><span>Количество порций с примечанием</span><div class="note-count-control"><input name="noteCount" type="number" inputmode="numeric" min="1" max="'+units.length+'" required value="'+initialCount+'"><span>из '+units.length+'</span>'+btn('Все','note-all',units.length,'small')+'</div></label><label><span>Примечание</span><input name="commonNote" type="text" maxlength="120" placeholder="Например: без лука" value="'+esc(prior)+'"></label>'+ordered.map(i=>'<input type="hidden" data-note-id="'+i.id+'" value="">').join('')+'</div>'+(units.length>1?btn('Разные комментарии по порциям','notes-individual',dish,'small'):'') )+
  '<div class="pay-buttons note-submit"><button class="secondary" type="button" data-action="notes-cancel">Отмена</button><button class="primary" type="submit">Сохранить</button></div></form>';
- if(!notes.open)notes.showModal();notes.querySelector('input:not([type="hidden"])')?.focus();
+ openDialog(notes);notes.querySelector('input:not([type="hidden"])')?.focus();
 }
 document.addEventListener('input',e=>{
  if(e.target.id==='report-start'||e.target.id==='report-end'){reportDates[e.target.id==='report-start'?'start':'end']=e.target.value;return;}
@@ -658,6 +769,7 @@ document.addEventListener('input',e=>{
  const grid=document.querySelector('#menu-grid');grid.innerHTML=menuCards();grid.scrollTop=0;
 });
 document.addEventListener('submit',async e=>{
+ if(cancelStaleDialog(e.target)){e.preventDefault();return;}
  if(e.target.id==='report-date-form'){
    e.preventDefault();if(!owner())return;const f=e.target,start=f.elements.start.value,end=f.elements.end.value;
    reportDates={start,end};appliedDates={start,end};analyticsPeriod='custom';analyticsCustom=null;await loadCustomReport(true);return;
@@ -751,26 +863,61 @@ document.addEventListener('submit',async e=>{
  const changes=fields.map((i,n)=>({id:i.dataset.noteId,note:e.target.dataset?.mode==='common'?(n<Number(e.target.elements.noteCount.value)?e.target.elements.commonNote.value:''):i.value}));
  if(await op({action:'notes',changes}))notes.close();
 });
-async function refresh(){
- if(busy)return;
- try{const response=await fetch('/api/state',{cache:'no-store'});const next=await response.json();if(busy)return;
- if(response.status===401){renderLogin(!!next.needsSetup);return;}
- if(!response.ok)throw Error();
- authScreen=false;
- if(next.apiRevision!==25){
-  state=undefined;root.innerHTML='<section class="panel empty">Запущен сервер старой версии. Остановите его (Ctrl+C), запустите сервер V11A и обновите страницу.</section>';
-  return;
+async function refresh(force=false){
+ if(busy||authBusy){if(force)refreshQueued=true;return;}
+ if(refreshInFlight){if(force)refreshQueued=true;return;}
+ refreshInFlight=true;const serial=refreshSerial;
+ try{
+  const response=await fetch('/api/state',{cache:'no-store',signal:requestSignal()}),next=await response.json();
+  if(serial!==refreshSerial||busy||authBusy)return;
+  if(response.status===401){renderLogin(!!next.needsSetup);return;}
+  if(!response.ok)throw Error();
+  if(!validState(next)){
+   syncReady=false;state=undefined;authLayout(true);closeMutationDialogs();if(receipt?.open)receipt.close();root.innerHTML='<section class="panel empty">Сервер не поддерживает безопасные операции. Запустите обновлённый сервер V11A.</section>';return;
+  }
+  if(state&&sameActor(state,next)&&next.instance===state.instance&&next.version<state.version)return;
+  const prior=state,wasReady=syncReady,changed=!prior||!sameActor(prior,next)||next.instance!==prior.instance||next.version!==prior.version;
+  if(prior&&changed){
+   const closed=closeMutationDialogs();selected.clear();reconcileArmed=false;
+   if(!sameActor(prior,next)||next.instance!==prior.instance){if(receipt?.open)receipt.close();staff=[];staffLoaded=false;analyticsCustom=null;appliedDates=null;analyticsPeriod='day';}
+   if(closed)flash('Данные изменились. Откройте окно заново.');
+   customSerial++;customPending=false;customAttempt='';
+  }
+  if(!state&&next.actor.role==='owner'&&!location.hash)view='admin';
+  authScreen=false;syncReady=true;
+  if(changed||!wasReady||next.analytics?.today!==state?.analytics?.today||JSON.stringify(next.actor)!==JSON.stringify(state?.actor)){
+   applyAccepted(next);if(!state.catalog&&category==='Супы')category='Все';render();
+  }
+  if(analyticsPeriod==='custom'&&appliedDates)void loadCustomReport();
+  document.querySelector('#connection').textContent='● ДЕМО · БЕЗ ОПЛАТЫ';
+ }catch{
+  if(serial===refreshSerial){syncReady=false;closeMutationDialogs();document.querySelector('#connection').textContent='○ НЕТ СВЯЗИ';render();}
+ }finally{
+  refreshInFlight=false;if(refreshQueued){refreshQueued=false;if(!busy&&!authBusy)void refresh();else refreshQueued=true;}
  }
- if(!state&&next.actor?.role==='owner'&&!location.hash)view='admin';
- if(!state||next.instance!==state.instance||next.version>state.version||next.analytics?.today!==state.analytics?.today){state=next;if(!state.catalog&&category==='Супы')category='Все';render();}
- if(analyticsPeriod==='custom'&&appliedDates)void loadCustomReport();
- document.querySelector('#connection').textContent='● ДЕМО · БЕЗ ОПЛАТЫ';
- }catch{document.querySelector('#connection').textContent='○ НЕТ СВЯЗИ';}
 }
 async function op(args){
- if(busy)return false; busy=true;const previousTicket=state?.tickets?.[0]?.id;
- try{const r=await fetch('/api/action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({table,...args})});
- const next=await r.json();if(r.status===401){if(adminDialog?.open)adminDialog.close();renderLogin(!!next.needsSetup);return false;}if(!r.ok)throw Error(next.error||'Ошибка операции');state=next;
+ if(busy||authBusy)return false;
+ if(pendingMutation||recoveryBroken||!syncReady||!validState(state)){flash('Новые операции заблокированы. Проверьте состояние и журнал.');render();return false;}
+ let record;
+ try{
+  const mutation={protocol:1,requestId:newRequestId(),expectedVersion:state.version,expectedInstance:state.instance};
+  if(!uuidPattern.test(mutation.requestId))throw Error('Некорректный идентификатор запроса');
+  record={actorId:state.actor.id,body:JSON.stringify({table,...args,mutation})};
+ }catch(e){flash(e.message);return false;}
+ if(!retainPending(record)){render();return false;}
+ busy=true;fence();let committed=false;const previousTicket=state.tickets[0]?.id;
+ try{
+ const result=await sendProtected(record);
+ if(result.kind==='unknown'){
+  syncReady=false;closeMutationDialogs();flash('Результат операции не подтверждён. Проверьте историю и повторите тот же запрос.');return false;
+ }
+ if(result.kind==='rejected'){
+  if(result.stale){syncReady=false;closeMutationDialogs();selected.clear();flash('Данные изменились. Проверьте заказ и выполните операцию заново.');return false;}
+  throw Error(result.message);
+ }
+ if(result.replayed){closeMutationDialogs();selected.clear();flash('Операция уже была выполнена. Проверьте историю.');return false;}
+ committed=true;
  if(['table-transfer','table-merge','physical-split','cancel-sent'].includes(args.action)){
    if(args.target){table=args.target;selected.clear();newService='here';mobileOrderTab='menu';mobileCashTab='items';}
    const latest=state.tickets[0];
@@ -784,9 +931,10 @@ async function op(args){
  if(args.action==='finish')flash(args.status==='declined'?'Отклонено. Позиции снова доступны':state.tables.find(t=>t.id===(args.table??table))?.items.length?'Оплата подтверждена':'Оплата подтверждена. Стол свободен');
  return true;
  }catch(e){
+ if(committed){closeMutationDialogs();flash('Операция подтверждена. Не удалось обновить окно или печать. Проверьте историю.');return true;}
  const local=(args.action.startsWith('discount-')||['table-transfer','table-merge','physical-split','cancel-sent'].includes(args.action)||args.action.startsWith('shift-')||args.action.startsWith('attendance-')||args.method==='transfer'||args.action==='finish'&&adminDialog?.open)?adminDialog?.querySelector('#admin-error'):args.action==='menu-save'?adminDialog?.querySelector('#admin-error'):args.action==='delivery-add'?deliveryDialog?.querySelector('#delivery-error'):args.action.startsWith('service-')?serviceDialog?.querySelector('#service-error'):args.variant?variantsDialog.querySelector('#variant-error'):args.action==='cash-pay'?cashDialog.querySelector('#cash-error'):args.action==='refund'?historyDialog.querySelector('#refund-feedback'):args.action.startsWith('table-')?tableDialog.querySelector('#table-feedback'):null;
  if(local)local.textContent=e.message;else flash(e.message);return false;
- }finally{busy=false;render();}
+ }finally{busy=false;render();if(!syncReady||refreshQueued)void refresh(true);}
 }
 document.addEventListener('change',e=>{
  if(e.target.id==='report-start'||e.target.id==='report-end'){reportDates[e.target.id==='report-start'?'start':'end']=e.target.value;return;}
@@ -804,6 +952,9 @@ document.addEventListener('click',e=>{
  const b=e.target.closest('button');if(!b)return;
  if(b.dataset.view){if(b.dataset.view==='admin'&&!owner())return;view=b.dataset.view;history.replaceState(null,'','#'+view);render();if(view==='admin'&&adminTab==='staff')loadStaff();return;}
  const {action,id}=b.dataset;
+ if(action==='mutation-retry'){void retryPendingMutation();return;}
+ if(action==='mutation-reconcile'){reconcilePending();return;}
+ if(cancelStaleDialog(b))return;
  if(action==='logout'){logout();return;}
  if(action==='discount-open'){discountDialog(id);return;}
  if(action==='discount-settings-open'&&owner()){discountSettings();return;}
@@ -822,7 +973,7 @@ document.addEventListener('click',e=>{
  }
  if(action==='order-actions'){orderActions();return;}
  if(action==='order-op'){orderActions(id);return;}
- if(action==='attendance-self'){if(!id)op({action:'attendance-start'}).then(ok=>{if(ok)flash('Рабочая смена начата');});else{adminDialog.innerHTML='<div class="dialog-head"><h2>Завершить рабочую смену?</h2>'+btn('Отмена','admin-close','','small')+'</div><p>Время окончания сохранится в табеле.</p><p id="admin-error" class="dialog-feedback"></p>'+btn('Завершить','attendance-end-confirm',id,'primary');adminDialog.showModal();}return;}
+ if(action==='attendance-self'){if(!id)op({action:'attendance-start'}).then(ok=>{if(ok)flash('Рабочая смена начата');});else{adminDialog.innerHTML='<div class="dialog-head"><h2>Завершить рабочую смену?</h2>'+btn('Отмена','admin-close','','small')+'</div><p>Время окончания сохранится в табеле.</p><p id="admin-error" class="dialog-feedback"></p>'+btn('Завершить','attendance-end-confirm',id,'primary');openDialog(adminDialog);}return;}
  if(action==='attendance-end-confirm'){op({action:'attendance-end',id}).then(ok=>{if(ok){adminDialog.close();flash('Рабочая смена завершена');}});return;}
  if(action==='attendance-month'&&owner()){attendanceMonth=monthAdd(attendanceMonth,Number(id));render();return;}
  if(action==='attendance-new'&&owner()){if(!staffLoaded)loadStaff().then(()=>attendanceEditor(id));else attendanceEditor(id);return;}

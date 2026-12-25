@@ -1,3 +1,4 @@
+import {uiContext,mockDeskFetch} from './ui-test-helpers.mjs';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createDesk} from './desk.mjs';
@@ -115,8 +116,8 @@ test('M1B: UI handlers lock paid portions, preview destination and submit captur
  const events={},root={innerHTML:'',querySelector:()=>null},modal=()=>({innerHTML:'',open:false,showModal(){this.open=true},close(){this.open=false},querySelector:()=>null});
  const admin=modal(),paper=modal(),historyDialog=modal(),nodes={'#app':root,'#connection':{},'#toast':{},'#admin-dialog':admin,'#receipt':paper,'#history-dialog':historyDialog};
  const requests=[];
- const globals={document:{querySelector:s=>nodes[s],querySelectorAll:()=>[],addEventListener:(k,fn)=>events[k]=fn},location:{hash:'#floor'},history:{replaceState(){}},window:{print(){}},requestAnimationFrame:cb=>cb(),setInterval:()=>0,setTimeout:()=>0,clearTimeout(){},fetch:async(path,options)=>({ok:true,json:async()=>{if(options?.method==='POST'){let req=JSON.parse(options.body);requests.push(req);return d.apply(req);}return d.snapshot();}})};
- runInNewContext(await readFile(new URL('./public/app.js',import.meta.url),'utf8'),globals);
+ const globals={document:{querySelector:s=>nodes[s],querySelectorAll:()=>[],addEventListener:(k,fn)=>events[k]=fn},location:{hash:'#floor'},history:{replaceState(){}},window:{print(){}},requestAnimationFrame:cb=>cb(),setInterval:()=>0,setTimeout:()=>0,clearTimeout(){},fetch:async(path,options)=>{if(options?.method==='POST')requests.push(JSON.parse(options.body));return mockDeskFetch(d,path,options);}};
+ runInNewContext(await readFile(new URL('./public/app.js',import.meta.url),'utf8'),uiContext(globals));
  await new Promise(r=>setImmediate(r));
  events.click({target:{closest:()=>({dataset:{action:'order-actions'}})}});assert.match(admin.innerHTML,/data-id="split"\s*>Разделить заказ/);
  events.click({target:{closest:()=>({dataset:{action:'order-op',id:'split'}})}});assert.match(admin.innerHTML,/name="lockedUnit"[^>]+disabled/);assert.match(admin.innerHTML,/Занят/);assert.match(admin.innerHTML,/Свободен/);

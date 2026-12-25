@@ -300,3 +300,28 @@ is implemented in M2-C1.
 
 Regression:
 `node --test smoke.test.mjs m1a.test.mjs m1b.test.mjs m2b1.test.mjs m2b2.test.mjs m2c1.test.mjs`.
+
+### M2-C2 — browser mutation gateway (V11A / API 25)
+
+The authenticated state advertises `mutationProtocol: 1`. The client requires
+this capability and uses a single protected gateway for business actions.
+It saves the exact request with its actor ID in per-tab session storage before
+sending, fences polling and stale dialogs, and verifies the acknowledgement
+before allowing a new action. Uncertain replies block new mutations; the
+original actor may manually retry with the exact same request ID and payload.
+A replay or recovery never automatically prints a ticket/receipt. A confirmed
+first-attempt domain rejection can clear the pending request; ambiguous failures
+cannot. No legacy fallback is used by this client.
+
+If an older restore lost an acknowledgement, check the order, receipts and
+payment history before using the two-step manual reconciliation control.
+That control only dismisses the saved request; it does not settle, reverse
+or verify an external payment. Do not clear browser storage to bypass an
+unresolved operation. Session storage survives reload within the same tab,
+not guaranteed tab closure, device loss, or manual storage cleanup. No
+cross-tab recovery, offline action queue, or real payment-provider guarantee
+is provided. The server still enforces the transaction and revision checks.
+External account-management APIs remain separate.
+
+Regression:
+`node --test smoke.test.mjs m1a.test.mjs m1b.test.mjs m2b1.test.mjs m2b2.test.mjs m2c1.test.mjs m2c2.test.mjs`.

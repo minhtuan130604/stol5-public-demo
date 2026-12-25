@@ -370,3 +370,11 @@ dialog .dialog-head .small{flex:none;min-height:34px}
  #admin-dialog .split-locked{background:#f2f5f7;color:var(--muted)}
  #admin-dialog .split-locked input{opacity:.55}
 }
+
+/* M2-C2: compact notice, visible on both mobile and desktop. */
+.mutation-warning{margin:0 0 10px;padding:12px 14px;border:1px solid #e6c68b;border-radius:10px;background:#fff8e9;color:#704b11;overflow-wrap:anywhere}
+.mutation-warning strong{display:block;font-size:14px}
+.mutation-warning p{margin:5px 0;font-size:12px;line-height:1.45}
+.mutation-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+.mutation-actions button{min-height:36px;font-size:12px}
+@media print{.mutation-warning{display:none!important}}

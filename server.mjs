@@ -8,10 +8,10 @@ import { createDesk } from './desk.mjs';
 import { createAuth, allowed } from './auth.mjs';
 const assets={'/':['index.html','text/html'], '/style.css':['style.css','text/css'], '/polish.css':['polish.css','text/css'], '/app.js':['app.js','text/javascript']};
 const testActor={id:'test',login:'test',name:'Test',role:'owner',refund:true,active:true};
-const visibleState=({ _mutationLedger, ...state },actor)=>{
+const visibleState=({ _mutationLedger, mutationProtocol, ...state },actor)=>{
  const attendance=(state.attendance||[]).filter(r=>actor.role==='owner'||r.personId===actor.id);
- if(actor.role==='waiter'){const {shifts,currentShiftId,...rest}=state;return {...rest,attendance,actor};}
- return {...state,attendance,actor,...(actor.role==='owner'?{analytics:analyzeBusiness(state)}:{})};
+ if(actor.role==='waiter'){const {shifts,currentShiftId,...rest}=state;return {...rest,attendance,actor,mutationProtocol:1};}
+ return {...state,attendance,actor,mutationProtocol:1,...(actor.role==='owner'?{analytics:analyzeBusiness(state)}:{})};
 };
 const cookie=token=>'stol5_session='+token+'; HttpOnly; SameSite=Strict; Path=/; Max-Age=43200';
 export function createServer(desk=createDesk(),{auth=createAuth(),unsafeTestOnly=false}={}){
@@ -75,7 +75,7 @@ export function createServer(desk=createDesk(),{auth=createAuth(),unsafeTestOnly
        return reply(200,{users:auth.list()});
      }
     }catch(e){
-     if(path==='/api/action'&&['INVALID_MUTATION','STALE_STATE','REQUEST_ID_CONFLICT','MUTATION_LEDGER_FULL','VERSION_EXHAUSTED'].includes(e.code)){
+     if(path==='/api/action'&&['INVALID_MUTATION','STALE_STATE','REQUEST_ID_CONFLICT','MUTATION_LEDGER_FULL','VERSION_EXHAUSTED','MUTATION_REJECTED'].includes(e.code)){
       const current=desk.snapshot();return reply(e.status||409,{error:e.message,code:e.code,version:current.version,instance:current.instance});
      }
      return reply(e.status||409,{error:e.message});

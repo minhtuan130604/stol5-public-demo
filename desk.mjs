@@ -16,6 +16,7 @@ export function createDesk({uuid=randomUUID, now=Date.now, initial, useLegacyMen
  validateMutationLedger(state);
  if(!Number.isSafeInteger(mutationLimit)||mutationLimit<1||mutationLimit>MUTATION_LIMIT)throw Error('Invalid mutation limit');
  state.apiRevision=25;
+ delete state.mutationProtocol; // HTTP capability is advertised by the running server, never persisted.
  state.discountPresets??={student:15,birthday:10,employee:0};
  // Reconcile legacy tickets conservatively: the batch on an active portion is authoritative.
  for(const t of state.tables){
@@ -423,7 +424,7 @@ export function createDesk({uuid=randomUUID, now=Date.now, initial, useLegacyMen
    const before=structuredClone(state);
    try{
      const {mutation,...payload}=structuredClone(input);
-     apply(prepare(payload),actor);
+     try{apply(prepare(payload),actor);}catch(e){throw mutationError('MUTATION_REJECTED',e.message,e.status||409);}
      state.version++;
      (state._mutationLedger??=[]).push({requestId:request.requestId,actorId:actor.id,fingerprint:request.fingerprint,appliedVersion:state.version});
      persist(state);
