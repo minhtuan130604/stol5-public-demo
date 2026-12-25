@@ -1,6 +1,7 @@
 import { catalog, groups, skus } from './menu.mjs';
 import { applyAttendance } from './attendance.mjs';
 import { randomUUID } from 'node:crypto';
+import { MUTATION_LIMIT, parseMutation, mutationError, validateMutationLedger } from './mutation.mjs';
 export const menu = [
  {id:'pho',name:'Фо бо',cat:'Горячее',price:59000,icon:'🍜',desc:'Бульон, говядина, рисовая лапша'},
  {id:'bun',name:'Бун бо',cat:'Горячее',price:64000,icon:'🥢',desc:'Лапша с говядиной и зеленью'},
@@ -10,8 +11,10 @@ export const menu = [
  {id:'coffee',name:'Кофе по-вьетнамски',cat:'Напитки',price:26000,icon:'☕',desc:'Кофе со сгущённым молоком'}
 ];
 const expect=(v,msg)=>{if(!v)throw new Error(msg)};
-export function createDesk({uuid=randomUUID, now=Date.now, initial, useLegacyMenu=false, persist=()=>{}}={}) {
+export function createDesk({uuid=randomUUID, now=Date.now, initial, useLegacyMenu=false, persist=()=>{}, mutationLimit=MUTATION_LIMIT}={}) {
  let state=initial?{...structuredClone(initial),instance:uuid()}:{tables:[1,2,3,4,5,6].map(id=>({id,items:[],sales:[]})),tickets:[],receipts:[],orders:[],menu,instance:uuid(),version:0};
+ validateMutationLedger(state);
+ if(!Number.isSafeInteger(mutationLimit)||mutationLimit<1||mutationLimit>MUTATION_LIMIT)throw Error('Invalid mutation limit');
  state.apiRevision=25;
  state.discountPresets??={student:15,birthday:10,employee:0};
  // Reconcile legacy tickets conservatively: the batch on an active portion is authoritative.
@@ -400,10 +403,32 @@ export function createDesk({uuid=randomUUID, now=Date.now, initial, useLegacyMen
    recordPaid(sale);
  }else throw new Error('Неизвестная операция');
  };
- return {snapshot:()=>structuredClone(state),apply(input,actor){
+ const applyLegacy=(input,actor)=>{
    const before=structuredClone(state);
    try{apply(input,actor);state.version++;persist(state);return structuredClone(state);}
    catch(e){state=before;throw e;}
- }};
+ };
+ const applyMutation=(input,actor,prepare=value=>value)=>{
+   if(!actor||typeof actor.id!=='string'||!actor.id||actor.id.length>128)throw mutationError('UNAUTHENTICATED','Войдите в систему',401);
+   const request=parseMutation(input);
+   const rows=state._mutationLedger??[];
+   const prior=rows.find(r=>r.requestId===request.requestId);
+   if(prior){
+     if(prior.actorId!==actor.id||prior.fingerprint!==request.fingerprint)throw mutationError('REQUEST_ID_CONFLICT','Идентификатор запроса уже использован');
+     return {state:structuredClone(state),ack:{requestId:request.requestId,appliedVersion:prior.appliedVersion,replayed:true}};
+   }
+   if(request.expectedInstance!==state.instance||request.expectedVersion!==state.version)throw mutationError('STALE_STATE','Данные изменились. Обновите состояние');
+   if(rows.length>=mutationLimit)throw mutationError('MUTATION_LEDGER_FULL','Журнал запросов заполнен; требуется обслуживание',503);
+   if(!Number.isSafeInteger(state.version+1))throw mutationError('VERSION_EXHAUSTED','Ревизия состояния исчерпана',503);
+   const before=structuredClone(state);
+   try{
+     const {mutation,...payload}=structuredClone(input);
+     apply(prepare(payload),actor);
+     state.version++;
+     (state._mutationLedger??=[]).push({requestId:request.requestId,actorId:actor.id,fingerprint:request.fingerprint,appliedVersion:state.version});
+     persist(state);
+     return {state:structuredClone(state),ack:{requestId:request.requestId,appliedVersion:state.version,replayed:false}};
+   }catch(e){state=before;throw e;}
+ };
+ return {snapshot:()=>structuredClone(state),apply:applyLegacy,applyMutation};
 }
-

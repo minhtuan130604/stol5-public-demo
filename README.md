@@ -239,3 +239,64 @@ The application rotates its instance identifier on server restart as before.
 
 Regression:
 `node --test smoke.test.mjs m1a.test.mjs m1b.test.mjs m2b1.test.mjs m2b2.test.mjs`.
+
+## M2-C1 — experimental server mutation protocol 1
+
+The legacy `POST /api/action` body remains supported (API revision 25,
+build V11A). The existing browser UI still uses the legacy path; it does not
+yet gain the new protection. New clients must opt in explicitly by adding
+one nested `mutation` object to the existing action payload:
+
+```json
+{
+  "action": "add",
+  "table": 5,
+  "dish": "s-pho-bo-1",
+  "mutation": {
+    "protocol": 1,
+    "requestId": "12345678-1234-4123-8123-123456789abc",
+    "expectedVersion": 0,
+    "expectedInstance": "instance-from-api-state"
+  }
+}
+```
+
+Generate a fresh lowercase UUIDv4 per intended operation and capture the version
+and instance from the last accepted authenticated state. The outer action's
+existing fields (including discount-specific expectedVersion/expectedLines)
+remain independent business constraints. Keep the **exact original payload**
+for retry after timeout/lost response; never create a new request ID for an
+uncertain operation. A completed retry from the same authorized actor returns
+current visible state plus `mutationAck: {requestId, appliedVersion, replayed}`.
+It is not a reconstruction of the original response. Acknowledgement recognition
+occurs before stale-version/instance checks so restart is safe. Unknown or
+changed payload/actor for an already-used ID is rejected.
+
+Structured errors include `code`, latest `version` and `instance`:
+`INVALID_MUTATION` (400), `STALE_STATE` and `REQUEST_ID_CONFLICT` (409),
+`MUTATION_LEDGER_FULL` and `VERSION_EXHAUSTED` (503). Conflict handling is
+manual at this stage: refresh state and review before initiating a genuinely
+new operation. Authorization is checked on each request, after reading the
+body, including replay. Account management routes are not part of this protocol.
+
+Ledger entries store UUID, authenticated actor ID, SHA-256 canonical payload
+fingerprint and applied application version, not payload/response text or
+credentials. The ledger is persisted with the same snapshot update as the
+business action and validated on load; it is excluded from visible state.
+Failed persistence rolls back both. Global revision checking is conservative:
+even unrelated changes conflict. JSON and SQLite retain the ledger; SQLite
+offline backup/restore preserves it as part of the snapshot. Restoring an
+older backup can lose acknowledgements made after that backup: do not
+automatically resend uncertain financial operations across a rollback.
+
+The experimental cap is 10,000 accepted keyed operations per dataset.
+At capacity, replays work but new keyed mutations fail closed, without eviction.
+There is not yet a production retention or compaction policy; plan it before
+real deployment. Legacy unkeyed calls remain compatible but have no new
+idempotency guarantee and must not be used as a fallback for failed keyed calls.
+Single server process only; no LAN enablement, multi-process coordination,
+client synchronization, actual payment-provider idempotency or offline queue
+is implemented in M2-C1.
+
+Regression:
+`node --test smoke.test.mjs m1a.test.mjs m1b.test.mjs m2b1.test.mjs m2b2.test.mjs m2c1.test.mjs`.

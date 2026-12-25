@@ -1,6 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { existsSync, mkdirSync, openSync, closeSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
+import { validateMutationLedger } from './mutation.mjs';
 
 const SCHEMA_VERSION = 1;
 const fail = message => { throw Error(message); };
@@ -19,6 +20,7 @@ export function validateState(state) {
     ids.add(table.id);
   }
   for (const product of state.managedCatalog) if (!Array.isArray(product.variants) || !product.variants.every(object)) fail('Некорректная структура состояния: managedCatalog');
+  validateMutationLedger(state);
   return structuredClone(state);
 }
 export function createSqliteStorage(file, { create = true } = {}) {
