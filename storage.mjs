@@ -6,7 +6,7 @@ const SCHEMA_VERSION = 1;
 const fail = message => { throw Error(message); };
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const validRevision = value => Number.isSafeInteger(value) && value >= 0;
-function validateState(state) {
+export function validateState(state) {
   if (!object(state)) fail('Некорректный снимок состояния');
   if (!validRevision(state.version)) fail('Некорректная ревизия состояния');
   if (typeof state.instance !== 'string' || !state.instance) fail('Некорректный идентификатор состояния');

@@ -177,3 +177,65 @@ migration, LAN deployment, multi-process coordination or offline support is
 provided by this batch.
 
 Regression: `node --test smoke.test.mjs m1a.test.mjs m1b.test.mjs m2b1.test.mjs`.
+
+## M2-B2 — offline migration, backup and restore (experimental)
+
+Run only against **synthetic, isolated data**, with the source server stopped.
+No automatic migration, live backup, in-place restore, WAL, replication or
+production readiness is provided. The `--offline-confirmed` flag is the
+operator's confirmation, not a process lock. Checks reject known journal/tmp
+files and changes to captured source bytes, but cannot prove that other
+processes are stopped. Use a single operator and a private local directory.
+Backups contain account hashes and business records: restrict access using
+Windows ACLs / filesystem permissions, encrypt storage where appropriate, and
+do not upload real backups to chat. Checksums detect corruption, not malicious
+replacement of the entire backup and manifest. Publication uses a unique
+staging directory and same-parent rename; power-loss durability of directory
+metadata and concurrent external destination mutations are not guaranteed.
+
+All commands require explicit paths. A migration or restore destination must
+not exist, its parent must exist, and it must be outside the source project.
+Backup parent must already exist outside the project. Backup IDs are unique,
+and source files are never opened in write mode. Existing directories and
+files are never removed to make room. Only `desk.sqlite`, optional
+`users.json`, and `manifest.json` are accepted in a backup.
+Use an explicitly supplied valid user file for nonempty snapshots (including
+nonzero app revision); account bytes remain unchanged.
+
+Legacy compatibility is deliberately conservative: required tables, tickets,
+receipts and orders must exist with correct types. Only absent optional
+shifts, attendance, managed catalog and instance may receive documented
+defaults. A legacy catalog is retained when available, otherwise the bundled
+menu default is used for future orders only. Incomplete financial records,
+invalid amounts, missing identifiers or inconsistent open shifts are rejected;
+historical amounts are not recalculated. Pending payments block migration
+until reconciled in the source; backup/restore preserves valid pending
+records without settlement. Existing SQLite backups from earlier experimental
+formats are not supported. This is a conservative structural/domain validation
+gate, not a full accounting audit.
+
+Example PowerShell (replace the input paths with synthetic fixtures made by
+a test/demo in a separate directory; these commands do not make real data):
+
+```powershell
+$qa = Join-Path $env:TEMP "stol5-recovery-qa"
+# Create the private QA directory and synthetic source.json/source-users.json first.
+$backupParent = Join-Path $qa "backups"
+New-Item -ItemType Directory -Path $backupParent -ErrorAction Stop | Out-Null
+$dest = Join-Path $qa "migrated"
+node recovery.mjs migrate "--source=$qa\source.json" "--users=$qa\source-users.json" "--destination=$dest" --dry-run
+# After validating output and stopping the synthetic source server:
+node recovery.mjs migrate "--source=$qa\source.json" "--users=$qa\source-users.json" "--destination=$dest" --offline-confirmed
+node recovery.mjs backup "--database=$dest\desk.sqlite" "--users=$dest\users.json" "--destination=$backupParent" --offline-confirmed
+# Select the exact directory printed by backup; never choose an active data directory.
+$backup = Read-Host "Exact backup directory"
+node recovery.mjs restore "--backup=$backup" "--destination=$qa\restored"
+```
+
+Check each command's exit code before proceeding. The restored directory has
+only the database and associated users file; use the M2-B1 loopback startup
+in a separate PowerShell window with those exact paths, no STOL5_DATA variable.
+The application rotates its instance identifier on server restart as before.
+
+Regression:
+`node --test smoke.test.mjs m1a.test.mjs m1b.test.mjs m2b1.test.mjs m2b2.test.mjs`.
