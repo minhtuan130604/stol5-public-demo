@@ -3,6 +3,15 @@ import {readFileSync,writeFileSync,renameSync} from 'node:fs';
 const fail=(msg,code=400)=>{const e=Error(msg);e.status=code;throw e;};
 const publicUser=u=>({id:u.id,login:u.login,name:u.name,role:u.role,refund:!!u.refund,active:u.active});
 const roles=['owner','manager','cashier','waiter'];
+const knownActions=new Set([
+ 'attendance-save','attendance-start','attendance-end',
+ 'shift-open','shift-expense','shift-close',
+ 'discount-settings','discount-apply',
+ 'menu-save','menu-toggle',
+ 'delivery-add','delivery-ready',
+ 'table-add','table-remove','physical-split','table-transfer','table-merge','cancel-sent',
+ 'refund','add','remove','service-all','service-many','service','notes','send','start','cash-pay','finish'
+]);
 const loginKey=v=>typeof v==='string'?v.trim().toLowerCase():'';
 function validateLogin(v){const l=loginKey(v);if(!/^[a-z0-9._-]{3,30}$/.test(l))fail('Логин: 3–30 латинских букв, цифр или ._-');return l;}
 function validateName(v){if(typeof v!=='string'||!v.trim()||v.trim().length>60||/[\x00-\x1f]/.test(v))fail('Введите имя сотрудника');return v.trim();}
@@ -27,7 +36,7 @@ export function createAuth({file,now=Date.now}={}){
  };
 }
 export function allowed(actor,action){
- if(!actor)return false;
+ if(!actor||!knownActions.has(action))return false;
  if(action==='attendance-save')return actor.role==='owner';
  if(action==='attendance-start'||action==='attendance-end')return true;
  if(action.startsWith('shift-'))return ['owner','manager','cashier'].includes(actor.role);
@@ -38,3 +47,4 @@ export function allowed(actor,action){
  if(action==='refund')return actor.role==='owner'||actor.refund===true;
  return true;
 }
+export const isKnownAction=action=>knownActions.has(action);

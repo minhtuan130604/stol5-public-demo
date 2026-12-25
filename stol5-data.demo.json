@@ -1,0 +1,15 @@
+{
+  "tables": [
+    {"id":1,"items":[],"sales":[]},
+    {"id":2,"items":[],"sales":[]},
+    {"id":3,"items":[],"sales":[]},
+    {"id":4,"items":[],"sales":[]},
+    {"id":5,"items":[],"sales":[]},
+    {"id":6,"items":[],"sales":[]}
+  ],
+  "tickets": [],
+  "receipts": [],
+  "orders": [],
+  "instance": "demo-stol5-public",
+  "version": 0
+}

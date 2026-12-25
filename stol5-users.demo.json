@@ -1,0 +1,12 @@
+[
+  {
+    "id": "be6b68fe-107e-4b57-ae3b-23a6f583500c",
+    "login": "demo",
+    "name": "Demo Owner",
+    "role": "owner",
+    "refund": true,
+    "active": true,
+    "salt": "3bb75178e13a233995863988d1547d41",
+    "hash": "c7ddc012147d31e6a01d1155135834cb2e819e487266dc1cd17fe0d58b2baa81b20f2c35f55c03c1d77654d246f61719324a38fa8b35e1914e522e67193436b5"
+  }
+]

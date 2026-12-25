@@ -1,0 +1,16 @@
+services:
+  - type: web
+    name: stol5-public-demo
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /api/version
+    envVars:
+      - key: HOST
+        value: 0.0.0.0
+      - key: STOL5_REQUIRE_KEYED_MUTATIONS
+        value: "1"
+      - key: STOL5_REQUIRE_ORIGIN
+        value: "1"
+      - key: STOL5_SECURE_COOKIES
+        value: "1"
