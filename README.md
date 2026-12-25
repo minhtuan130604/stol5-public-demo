@@ -362,3 +362,16 @@ verification or cancellation. Do not clear browser data to bypass a warning.
 
 Full regression (isolated synthetic fixtures):
 `node --test smoke.test.mjs m1a.test.mjs m1b.test.mjs m2b1.test.mjs m2b2.test.mjs m2c1.test.mjs m2c2.test.mjs m2c3.test.mjs m2d1a.test.mjs m2d1b.test.mjs`.
+
+### M2-D2 — read-only reconciliation
+
+The updated client requires mutationReconciliation: 1. Its recovery button
+queries POST /api/mutation-status with the exact saved mutation and actor
+header; it does not resend /api/action. The server checks authenticated actor,
+current action permission and the canonical fingerprint against the ledger.
+APPLIED evidence must match the request ID and precise applied revision,
+then a fresh authoritative state and the exact durable entry before clearing.
+UNKNOWN (including foreign entries and older restores) is not proof of failure.
+CONFLICT, invalid evidence and unavailable server preserve the journal.
+Manual two-step review remains an explicit local dismissal, not a financial
+confirmation. No reconciliation prints or creates a business transaction.

@@ -43,7 +43,7 @@ test('new tab/session after lost cash response recovers exact durable body and n
  assert.equal(a.legacy.getItem(legacyKey),null);assert.equal(d.snapshot().receipts.length,1);
  const b=ui(net,o);await wait(b.hooks.ready);assert.equal(b.legacy.getItem(legacyKey),null);assert.equal(calls.length,1);
  assert.match(b.root.innerHTML,/Проверить повторно/);assert.equal(await b.hooks.retryPendingMutation(),true);
- assert.equal(calls.length,2);assert.equal(calls[0],calls[1]);assert.equal(d.snapshot().receipts.length,1);assert.equal(b.prints(),0);assert.equal(o.storage.getItem(JOURNAL_KEY),null);
+ assert.equal(calls.length,1);assert.equal(d.snapshot().receipts.length,1);assert.equal(b.prints(),0);assert.equal(o.storage.getItem(JOURNAL_KEY),null);
 });
 test('two tabs contend before acknowledgement; other tab cannot dispatch, logout or clear in-flight journal',async()=>{
  const d=createDesk(),o=origin(),gate=deferred(),entered=deferred();let posts=0,logouts=0;
@@ -155,7 +155,39 @@ test('actual HTTP static module, actor capability and changed-cookie identity fe
   const pending=JSON.parse(o.storage.getItem(JOURNAL_KEY));assert.equal(pending.actorId,actor);assert.doesNotMatch(JSON.stringify(pending),/synthetic-pass|stol5_session/);
   await wait(()=>u.hooks.ready()&&u.hooks.getState().actor.id!==actor);assert.equal(u.hooks.getPending(),null);
   assert.equal(await u.hooks.retryPendingMutation(),false);
-  assert.equal((await login('qaowner',pw)).status,200);await u.hooks.refresh();assert.equal(await u.hooks.retryPendingMutation(),true);
-  assert.equal(table(d.snapshot()).items.length,1);assert.equal(o.storage.getItem(JOURNAL_KEY),null);assert.equal(u.prints(),0);
+  assert.equal((await login('qaowner',pw)).status,200);await u.hooks.refresh();assert.equal(await u.hooks.retryPendingMutation(),false);
+  assert.equal(table(d.snapshot()).items.length,0);assert.ok(o.storage.getItem(JOURNAL_KEY));assert.equal(u.prints(),0);
  }finally{server.closeAllConnections();if(server.listening)await new Promise(r=>server.close(r));}
+});
+
+test('M2-D2: wrong applied revision cannot clear a durable journal, even with authoritative state',async()=>{
+ const d=createDesk(),o=origin(),r=record(d);await retain(o,r);d.applyMutation(JSON.parse(r.body),mockActor);
+ let queries=0,posts=0;
+ const u=ui(async(p,x)=>{
+  if(p==='/api/action')posts++;
+  if(p==='/api/mutation-status'){
+   queries++;const real=await mockDeskFetch(d,p,x).json();
+   return response({...real,appliedVersion:0});
+  }
+  return mockDeskFetch(d,p,x);
+ },o);
+ await wait(u.hooks.ready);
+ const saved=o.storage.getItem(JOURNAL_KEY);
+ assert.equal(await u.hooks.retryPendingMutation(),false);
+ assert.equal(o.storage.getItem(JOURNAL_KEY),saved);assert.equal(queries,1);assert.equal(posts,0);
+ assert.equal(u.prints(),0);
+});
+test('M2-D2: stale same-instance status and refresh cannot roll back cached revision or clear journal',async()=>{
+ const d=createDesk(),o=origin(),r=record(d);await retain(o,r);d.applyMutation(JSON.parse(r.body),mockActor);
+ const older=mockState(d);d.apply({action:'add',table:6,dish});
+ let stale=false,posts=0;
+ const u=ui(async(p,x)=>{
+  if(p==='/api/action')posts++;
+  if(stale&&p==='/api/state')return response(older);
+  if(p==='/api/mutation-status')return response({status:'APPLIED',requestId:JSON.parse(r.body).mutation.requestId,appliedVersion:older.version,revision:older.version,instance:older.instance});
+  return mockDeskFetch(d,p,x);
+ },o);
+ await wait(u.hooks.ready);const version=u.hooks.getState().version,saved=o.storage.getItem(JOURNAL_KEY);stale=true;
+ assert.equal(await u.hooks.retryPendingMutation(),false);assert.equal(o.storage.getItem(JOURNAL_KEY),saved);
+ assert.equal(u.hooks.getState().version,version);assert.equal(posts,0);assert.equal(u.prints(),0);
 });

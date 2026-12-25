@@ -32,7 +32,7 @@ const newRequestId=()=>{
 };
 const validVersion=v=>Number.isSafeInteger(v)&&v>=0;
 const validInstance=v=>typeof v==='string'&&v.length>0;
-const validState=s=>s?.apiRevision===25&&s.mutationProtocol===1&&s.mutationActorBinding===1&&validVersion(s.version)&&validInstance(s.instance)&&typeof s.actor?.id==='string'&&!!s.actor.id&&Array.isArray(s.tables)&&Array.isArray(s.tickets)&&Array.isArray(s.receipts)&&Array.isArray(s.orders);
+const validState=s=>s?.apiRevision===25&&s.mutationProtocol===1&&s.mutationActorBinding===1&&s.mutationReconciliation===1&&validVersion(s.version)&&validInstance(s.instance)&&typeof s.actor?.id==='string'&&!!s.actor.id&&Array.isArray(s.tables)&&Array.isArray(s.tickets)&&Array.isArray(s.receipts)&&Array.isArray(s.orders);
 const sameActor=(a,b)=>a?.actor?.id===b?.actor?.id;
 const journal=createMutationJournal();
 const sameEntry=(a,b)=>!!a&&!!b&&a.entryId===b.entryId&&a.actorId===b.actorId&&a.body===b.body;
@@ -136,6 +136,14 @@ async function sendProtected(scope,record,retry=false){
   applyAccepted(next);return {kind:'success',replayed:next.mutationAck.replayed};
  }catch{return {kind:'unknown'};}
 }
+function validStatus(next,record){
+ if(!next||!['APPLIED','UNKNOWN','CONFLICT'].includes(next.status)||!validInstance(next.instance)||!validVersion(next.revision))return false;
+ if(next.status==='APPLIED'){
+  const m=JSON.parse(record.body).mutation;
+  return next.requestId===m.requestId&&validVersion(next.appliedVersion)&&next.appliedVersion===m.expectedVersion+1&&next.appliedVersion<=next.revision;
+ }
+ return true;
+}
 async function retryPendingMutation(){
  if(busy||authBusy||recoveryBroken||!syncReady||!journalReady||!pendingMutation||pendingMutation.actorId!==state?.actor?.id)return false;
  const expected=pendingMutation,actorId=state.actor.id;
@@ -146,17 +154,35 @@ async function retryPendingMutation(){
    if(current.status!=='owned'||!sameEntry(current.entry,expected)){
     flash('Запись журнала изменилась. Проверьте её заново.');return false;
    }
-   const result=await sendProtected(scope,current.entry,true);
-   if(result.kind==='success'){closeMutationDialogs();selected.clear();flash(result.replayed?'Операция уже была выполнена. Проверьте историю.':'Операция подтверждена. Проверьте историю.');return true;}
-   syncReady=false;closeMutationDialogs();flash('Результат не подтверждён. Требуется сверка.');return false;
+   let status;
+   try{
+    const r=await fetch('/api/mutation-status',{method:'POST',headers:{'Content-Type':'application/json','X-Stol5-Actor':actorId},body:current.entry.body,signal:requestSignal()});
+    status=await r.json();
+    if(r.status===401){syncReady=false;closeMutationDialogs();renderLogin(!!status.needsSetup);return false;}
+    if(!r.ok||!validStatus(status,current.entry))throw Error('status');
+   }catch{syncReady=false;closeMutationDialogs();flash('Не удалось проверить результат. Сохранённая операция оставлена для сверки.');return false;}
+   if(status.status!=='APPLIED'){
+    closeMutationDialogs();flash(status.status==='CONFLICT'?'Операция не подтверждена из-за изменения запроса. Сохранённая запись оставлена.':'Операция не найдена в журнале. Сохранённая запись оставлена для сверки.');return false;
+   }
+   let authoritative;
+   try{const r=await fetch('/api/state',{cache:'no-store',signal:requestSignal()});authoritative=r.ok?await r.json():null;}catch{}
+   if(!validState(authoritative)||authoritative.actor.id!==actorId||authoritative.instance!==status.instance||authoritative.version<status.revision||authoritative.version<status.appliedVersion||(state?.instance===authoritative.instance&&authoritative.version<state.version)){
+    syncReady=false;closeMutationDialogs();flash('Состояние сервера изменилось. Сохранённая операция оставлена для сверки.');return false;
+   }
+   const latest=requireJournal(scope,actorId);
+   if(latest.status!=='owned'||!sameEntry(latest.entry,current.entry)){flash('Запись журнала изменилась. Проверьте её заново.');return false;}
+   if(!clearPending(scope,latest.entry))return false;
+   applyAccepted(authoritative);closeMutationDialogs();selected.clear();flash('Операция уже выполнена. Проверьте историю.');return true;
   });
  }catch(e){journalFailure(e);return false;}
- finally{busy=false;render();void refresh(true);}
+ finally{busy=false;render();await refresh(true);}
 }
 async function reconcilePending(){
  if(busy||authBusy||!syncReady||!journalReady||recoveryBroken||pendingMutation?.actorId!==state?.actor?.id||!pendingMutation)return;
  const expected=pendingMutation,armed=reconcileArmed,actorId=state.actor.id;
- busy=true;fence();
+ // Reconciliation still invalidates in-flight refreshes, while retaining the
+ // two-step confirmation marker between the first and second user actions.
+ busy=true;refreshSerial++;
  try{
   await journal.withExclusive(actorId,async scope=>{
    const current=requireJournal(scope,actorId);
@@ -167,7 +193,7 @@ async function reconcilePending(){
    let checked;
    try{const r=await fetch('/api/state',{cache:'no-store',signal:requestSignal()});if(r.ok)checked=await r.json();}catch{}
    if(!validState(checked)||checked.actor.id!==actorId||checked.version!==state.version||checked.instance!==state.instance){
-    syncReady=false;refreshQueued=true;flash('Данные или учётная запись изменились. Проверьте историю заново.');return;
+    syncReady=false;reconcileArmed=false;refreshQueued=true;flash('Данные или учётная запись изменились. Проверьте историю заново.');return;
    }
    // Explicit reconciliation only. Never resend or create a compensating sale here.
    if(clearPending(scope,current.entry)){closeMutationDialogs();selected.clear();flash('Сверка отмечена. Сохранённый запрос не отправлен.');}
@@ -974,7 +1000,7 @@ async function op(args){
  });
  if(result.kind==='blocked'){flash('Сначала проверьте незавершённую операцию.');return false;}
  if(result.kind==='unknown'){
-  syncReady=false;closeMutationDialogs();flash('Результат операции не подтверждён. Проверьте историю и повторите тот же запрос.');return false;
+  syncReady=false;closeMutationDialogs();flash('Результат операции не подтверждён. Проверьте историю и результат операции. Не отправляйте запрос повторно.');return false;
  }
  if(result.kind==='rejected'){
   if(result.stale){syncReady=false;closeMutationDialogs();selected.clear();flash('Данные изменились. Проверьте заказ и выполните операцию заново.');return false;}

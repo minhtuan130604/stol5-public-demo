@@ -76,7 +76,7 @@ test('lost payment acknowledgement survives reload, manually retries identical b
  const u=ui(network,{storage});await tick();assert.equal(await u.hooks.op(payment(d)),false);await tick();
  assert.equal(d.snapshot().receipts.length,1);
  const resumed=ui(network,{storage});await tick();assert.match(resumed.root.innerHTML,/Проверить повторно/);
- assert.equal(await resumed.hooks.retryPendingMutation(),true);assert.equal(calls.length,2);assert.equal(calls[0],calls[1]);assert.equal(d.snapshot().receipts.length,1);assert.equal(storage.getItem(key),null);assert.equal(resumed.prints(),0);
+ assert.equal(await resumed.hooks.retryPendingMutation(),true);assert.equal(calls.length,1);assert.equal(d.snapshot().receipts.length,1);assert.equal(storage.getItem(key),null);assert.equal(resumed.prints(),0);
 });
 test('replayed kitchen action does not print, normal first send still prints',async()=>{
  const d=createDesk();d.apply({action:'add',table:5,dish});
@@ -120,7 +120,7 @@ test('different actor cannot view details or replay saved operation; original ac
  actor={...mockActor,id:'other-user',name:'Other'};await u.hooks.refresh();
  assert.match(u.root.innerHTML,/другого сотрудника/);assert.doesNotMatch(u.root.innerHTML,/mutation-retry/);
  assert.equal(await u.hooks.retryPendingMutation(),false);assert.equal(await u.hooks.op(add),false);assert.equal(posts,1);
- actor=mockActor;await u.hooks.refresh();assert.equal(await u.hooks.retryPendingMutation(),true);assert.equal(posts,2);
+ actor=mockActor;await u.hooks.refresh();assert.equal(await u.hooks.retryPendingMutation(),true);assert.equal(posts,1);
 });
 test('restart replay succeeds; missing acknowledgement after older restore stays blocked until explicit reconciliation',async()=>{
  let d=sentDesk();const backup=d.snapshot(),storage=memorySessionStorage();let drop=true;
@@ -147,7 +147,7 @@ test('real HTTP frontend gateway authenticates, role capability available, lost 
   const u=ui(request);await wait(u.hooks.ready);
   assert.equal(await u.hooks.op(add),true);assert.equal(await u.hooks.op({action:'send'}),true);
   drop=true;assert.equal(await u.hooks.op(payment(d)),false);await wait(u.hooks.ready);
-  assert.equal(await u.hooks.retryPendingMutation(),true);assert.equal(posts.at(-2),posts.at(-1));assert.equal(d.snapshot().receipts.length,1);
+   assert.equal(await u.hooks.retryPendingMutation(),true);assert.equal(posts.length,3);assert.equal(d.snapshot().receipts.length,1);
   await request('/api/users',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'add',role:'waiter',login:'qawaiter',name:'QA Waiter',password:'synthetic-pass-2'})});
   await request('/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({login:'qawaiter',password:'synthetic-pass-2'})});
   await u.hooks.refresh();assert.equal(u.hooks.getState().actor.role,'waiter');assert.equal(u.hooks.getState().mutationProtocol,1);assert.equal(await u.hooks.op(add),true);
