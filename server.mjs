@@ -1,8 +1,8 @@
 import http from 'node:http';
-import { readFileSync, writeFileSync, renameSync } from 'node:fs';
+import { readFileSync, writeFileSync, renameSync, realpathSync, lstatSync, readdirSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { pathToFileURL, fileURLToPath } from 'node:url';
-import { resolve } from 'node:path';
+import { resolve, dirname, basename, join, relative, isAbsolute, sep } from 'node:path';
 import { analyzeBusiness } from './analytics.mjs';
 import { createDesk } from './desk.mjs';
 import { createAuth, allowed } from './auth.mjs';
@@ -66,15 +66,68 @@ export function createServer(desk=createDesk(),{auth=createAuth(),unsafeTestOnly
   }catch{reply(500,{error:'Ошибка сервера'});}
  });
 }
+
+// Experimental storage uses a dedicated directory outside the source tree.
+// No existing JSON dataset is an implicit input or migration source.
+function sqlitePaths(env) {
+ const explicit=(value,label)=>{if(!value?.trim())throw Error(label+' обязателен для SQLite');return resolve(value);};
+ const db=explicit(env.STOL5_SQLITE_PATH,'STOL5_SQLITE_PATH'),users=explicit(env.STOL5_USERS,'STOL5_USERS');
+ const root=realpathSync(fileURLToPath(new URL('.',import.meta.url)));
+ const dir=realpathSync(dirname(db));
+ const userDir=realpathSync(dirname(users));
+ const key=p=>process.platform==='win32'?p.toLowerCase():p;
+ const rel=relative(key(root),key(dir));
+ if(!rel||(!isAbsolute(rel)&&rel!=='..'&&!rel.startsWith('..'+sep)))throw Error('SQLite требует отдельный каталог вне проекта');
+ if(key(dir)!==key(userDir))throw Error('SQLite и STOL5_USERS должны быть в одном отдельном каталоге');
+ const dbPath=join(dir,basename(db)),userPath=join(dir,basename(users));
+ if(!/\.sqlite$/i.test(dbPath)||!/\.json$/i.test(userPath))throw Error('Требуются файлы .sqlite и .json');
+ const names=[basename(dbPath),basename(userPath),basename(userPath)+'.tmp',basename(dbPath)+'-journal'];
+ if(new Set(names.map(key)).size!==names.length)throw Error('Конфликт путей SQLite');
+ const entries=readdirSync(dir);
+ if(entries.some(name=>!names.map(key).includes(key(name))))throw Error('SQLite требует выделенный каталог');
+ const present=path=>{try{const st=lstatSync(path);if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1)throw Error('Недопустимый путь SQLite: '+path);return true;}catch(e){if(e.code==='ENOENT')return false;throw e;}};
+ const existed=present(dbPath),hasUsers=present(userPath);
+ present(userPath+'.tmp');present(dbPath+'-journal');
+ if(!existed&&entries.length)throw Error('Новая база SQLite требует пустой каталог');
+ if(env.STOL5_DATA?.trim())throw Error('STOL5_DATA не используется в SQLite; удалите переменную');
+ return {dbPath,userPath,existed,hasUsers};
+}
 if(process.argv[1] && import.meta.url===pathToFileURL(resolve(process.argv[1])).href){
  const host=process.env.HOST||'127.0.0.1'; const port=Number(process.env.PORT||3000);
- const file=resolve(process.env.STOL5_DATA||fileURLToPath(new URL('./stol5-data.json',import.meta.url)));
- const authFile=resolve(process.env.STOL5_USERS||fileURLToPath(new URL('./stol5-users.json',import.meta.url)));
- let initial;
- try{initial=JSON.parse(readFileSync(file,'utf8'));}catch(e){if(e.code!=='ENOENT')throw e;}
- const desk=createDesk({initial,persist(state){
-   try{const {menu,catalog,menuGroups,translations,...local}=state;writeFileSync(file+'.tmp',JSON.stringify(local),'utf8');renameSync(file+'.tmp',file);}
+ const mode=process.env.STOL5_STORAGE??'json';
+ if(!['json','sqlite'].includes(mode))throw Error('Неизвестный STOL5_STORAGE');
+ const sqliteMode=mode==='sqlite';
+ let storage,revision=0;
+ try{
+  let initial,authFile;
+  const file=resolve(process.env.STOL5_DATA||fileURLToPath(new URL('./stol5-data.json',import.meta.url)));
+  if(sqliteMode){
+   if(host!=='127.0.0.1')throw Error('SQLite экспериментальный режим: только 127.0.0.1');
+   const paths=sqlitePaths(process.env);
+   const {createSqliteStorage}=await import('./storage.mjs');
+   storage=createSqliteStorage(paths.dbPath,{create:!paths.existed});
+   ({state:initial,revision}=storage.load());
+   authFile=paths.userPath;
+   if(initial?.version>0&&!paths.hasUsers)throw Error('Для существующей базы SQLite отсутствует файл пользователей');
+  }else{
+   authFile=resolve(process.env.STOL5_USERS||fileURLToPath(new URL('./stol5-users.json',import.meta.url)));
+   try{initial=JSON.parse(readFileSync(file,'utf8'));}catch(e){if(e.code!=='ENOENT')throw e;}
+  }
+  const desk=createDesk({initial,persist(state){
+   const {menu,catalog,menuGroups,translations,...local}=state;
+   if(storage){revision=storage.save(local,revision);return;}
+   try{writeFileSync(file+'.tmp',JSON.stringify(local),'utf8');renameSync(file+'.tmp',file);}
    catch(e){console.error(e);throw Error('Не удалось сохранить данные');}
- }});
- createServer(desk,{auth:createAuth({file:authFile})}).listen(port,host,()=>console.log('Стол 5: http://'+host+':'+port+'  |  V11A · ДЕМО'));
+  }});
+  const auth=createAuth({file:authFile});
+  if(storage&&!initial){const {menu,catalog,menuGroups,translations,...local}=desk.snapshot();revision=storage.save(local,revision);}
+  const running=createServer(desk,{auth});
+  running.once('error',error=>{storage?.close();console.error(error);process.exitCode=1;});
+  running.listen(port,host,()=>console.log('Стол 5: http://'+host+':'+running.address().port+'  |  V11A · ДЕМО'));
+  if(storage){
+   let closing=false;
+   const close=()=>{if(closing)return;closing=true;running.close(()=>storage.close());};
+   process.once('SIGINT',close);process.once('SIGTERM',close);
+  }
+ }catch(error){storage?.close();throw error;}
 }

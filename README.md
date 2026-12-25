@@ -133,3 +133,47 @@ Chỉ làm trên mạng riêng tin cậy, với dữ liệu giả. Dừng server
 - M1: 48/48 kiểm thử tự động đã PASS trên Linux và Windows trước khi cập nhật metadata V11A; kiểm thử HTTP, khởi động lại server với JSON synthetic, phân quyền và rollback. Tuấn xác nhận 9/9 mục kiểm thử thủ công, gồm tách đơn đã thu một phần vào bàn đang dùng và mobile 390×844, ngày 25/12/2026. Đây không phải xác nhận tất cả màn hình, in thiết bị thật, chạy đồng thời hay production security.
 - Build V11A, API revision 25. Kiểm tra GET /api/version; chạy `node --test smoke.test.mjs m1a.test.mjs m1b.test.mjs`.
 - Tiếp theo M2: giao dịch dữ liệu bền vững, backup/restore, idempotency, revision/đồng thời, offline/reconcile, bảo mật và cấu hình triển khai. Chưa kết nối thanh toán thật/KKT/terminal. Không mở demo ra Internet.
+
+## M2-B1 — SQLite storage foundation
+- JSON остаётся режимом по умолчанию. Экспериментальный режим запускается только с STOL5_STORAGE=sqlite, явным STOL5_SQLITE_PATH и отдельным STOL5_USERS.
+- SQLite хранит последний валидный снимок состояния и отдельную ревизию сохранения. Схема версии 1 не смешивается с state.version и API revision 25.
+- Используются journal_mode=DELETE и synchronous=FULL. WAL не включается. JSON не читается и не изменяется в SQLite-режиме, миграция и автоматический fallback отсутствуют.
+- storage.mjs проверяет снимок, отклоняет устаревшие ревизии, сохраняет через транзакцию и закрывает соединение явно.
+- Это transitional snapshot persistence. Многопроцессная безопасность, миграция, backup/restore и production readiness этим batch не подтверждаются.
+
+### M2-B1 — review and safe test startup (Windows PowerShell)
+
+JSON is still the default (or explicitly `STOL5_STORAGE=json`).
+SQLite is experimental, loopback-only, one server process per database.
+It uses an existing dedicated directory outside the source tree, with only
+the explicitly named .sqlite database and .json user file (plus their temporary
+journal/write files). First startup requires an empty directory; never copy
+runtime data or accounts into it. Restart with the same two paths.
+An unknown storage mode, missing/corrupt snapshot or stale persisted revision
+fails closed; no migration or JSON fallback. The persistence revision is captured
+when the server loads the snapshot and compared inside the write transaction.
+Derived menu fields are rebuilt as in JSON mode.
+
+Use synthetic data only. In a separate PowerShell window:
+
+```powershell
+Set-Location "$HOME\Downloads\Stol5-Demo\stol5"
+$qa = Join-Path $env:TEMP ("stol5-sqlite-qa-" + [Guid]::NewGuid().ToString("N"))
+New-Item -ItemType Directory -Path $qa | Out-Null
+Remove-Item Env:STOL5_DATA -ErrorAction SilentlyContinue
+$env:STOL5_STORAGE = "sqlite"
+$env:STOL5_SQLITE_PATH = Join-Path $qa "desk.sqlite"
+$env:STOL5_USERS = Join-Path $qa "users.json"
+$env:HOST = "127.0.0.1"
+$env:PORT = "3002"
+node server.mjs
+```
+
+Open http://127.0.0.1:3002, create only a synthetic owner and test orders.
+Stop with Ctrl+C; repeat only the final node command in that same window to
+verify restart. Close the separate PowerShell window when finished.
+Do not point the demo at production data. WAL remains disabled. No backup,
+migration, LAN deployment, multi-process coordination or offline support is
+provided by this batch.
+
+Regression: `node --test smoke.test.mjs m1a.test.mjs m1b.test.mjs m2b1.test.mjs`.
