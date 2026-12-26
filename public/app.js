@@ -19,7 +19,7 @@ const tag=(s)=>'<span class="tag '+s+'">'+names[s]+'</span>';
 let view=['tables','floor','kitchen','cash','history','report','admin'].includes(location.hash.slice(1))?location.hash.slice(1):'floor';
 let mobileOrderTab='menu',mobileCashTab='items',hallFilter='all';
 let state,table=5,category='Супы',subcat='',query='',selected=new Set(),busy=false,toastTimer;
-let refreshInFlight=false,refreshQueued=false,refreshSerial=0,syncReady=false,pendingMutation=null,recoveryBroken=false,reconcileArmed=false,journalReady=false,journalForeign=false,journalBusy=false;
+let refreshInFlight=false,refreshQueued=false,refreshSerial=0,syncReady=false,pendingMutation=null,recoveryBroken=false,reconcileArmed=false,journalReady=false,journalForeign=false,journalBusy=false,publicDemo=false;
 const requestSignal=()=>AbortSignal.timeout(7000);
 const recoveryKey='stol5.pendingMutation.v1';
 const oldRecoveryKey='stol5.pendingMutation';
@@ -453,12 +453,17 @@ function authLayout(locked){
  document.body?.classList.toggle('admin-workspace',!locked&&view==='admin');
  const report=document.querySelector('[data-view="report"]');if(report)report.hidden=locked||!canShift();
 }
-function renderLogin(setup){
+function renderLogin(setup,demo=publicDemo){
  if(authScreen)return;
  fence();syncReady=false;resetJournalView();closeMutationDialogs();if(receipt?.open)receipt.close();
  authScreen=true;state=undefined;selected.clear();staff=[];staffLoaded=false;customSerial++;customPending=false;analyticsCustom=null;appliedDates=null;authLayout(true);
- root.innerHTML='<section class="auth-shell"><div class="auth-story"><div class="auth-brand"><span class="brand-mark">5</span><strong>стол<span>5.</span></strong></div><p class="eyebrow">RESTAURANT OPERATIONS</p><h1>Ресторан работает<br>как одно целое.</h1><p>Заказы, кухня и касса собраны в одном рабочем пространстве.</p><div class="auth-story-foot"><span class="auth-live-dot"></span><span>Локальная демо-среда</span><b>V11A · API 25</b></div></div><section class="auth-card"><div class="auth-card-mark">5</div><p class="eyebrow">'+(setup?'Первичная настройка':'Вход в систему')+'</p><h2>'+(setup?'Создать аккаунт владельца':'Войти в рабочее место')+'</h2><p class="auth-intro">'+(setup?'Первый аккаунт получает роль владельца и управляет доступом команды.':'Используйте аккаунт, созданный владельцем ресторана.')+'</p><form id="auth-form" data-mode="'+(setup?'setup':'login')+'">'+
- (setup?'<label>Имя владельца<input class="field" name="name" required maxlength="60" autocomplete="name" placeholder="Например, Туан"></label>':'')+'<label>Логин<input class="field" name="login" required minlength="3" maxlength="30" autocomplete="username" placeholder="Введите логин"></label><label>Пароль<input class="field" name="password" type="password" required '+(setup?'minlength="8" autocomplete="new-password"':'autocomplete="current-password"')+' maxlength="128" placeholder="Введите пароль"></label><p class="dialog-feedback" id="auth-error" role="status"></p><button class="primary auth-submit" type="submit">'+(setup?'Создать аккаунт владельца':'Войти в систему')+'</button></form><p class="auth-access-note">'+(setup?'Аккаунты сотрудников добавляются владельцем в разделе «Сотрудники».':'Нет доступа? Обратитесь к владельцу ресторана.')+'</p><div class="auth-security-note"><span aria-hidden="true">⌑</span><span>Доступ предоставляется владельцем. Общей регистрации сотрудников нет.</span></div></section></section>';
+ const demoCards=demo?'<div class="demo-entry-cards">'+demoEntry('admin','Войти как администратор','Полное управление рестораном, меню, командой и отчётами')+demoEntry('kassa','Войти в кассу','Зал, заказы, кухня, оплаты и смены')+'</div>':'';
+ root.innerHTML='<section class="auth-shell"><div class="auth-story"><div class="auth-brand"><span class="brand-mark">5</span><strong>стол<span>5.</span></strong></div><p class="eyebrow">RESTAURANT OPERATIONS</p><h1>Ресторан работает<br>как одно целое.</h1><p>Заказы, кухня и касса собраны в одном рабочем пространстве.</p><div class="auth-story-foot"><span class="auth-live-dot"></span><span>Локальная демо-среда</span><b>V11A · API 25</b></div></div><section class="auth-card"><div class="auth-card-mark">5</div><p class="eyebrow">'+(demo?'ПУБЛИЧНОЕ ДЕМО':setup?'Первичная настройка':'Вход в систему')+'</p><h2>'+(demo?'Выберите рабочее место':setup?'Создать аккаунт владельца':'Войти в рабочее место')+'</h2><p class="auth-intro">'+(demo?'Пароль не требуется. Выберите роль для просмотра демо.':setup?'Первый аккаунт получает роль владельца и управляет доступом команды.':'Используйте аккаунт, созданный владельцем ресторана.')+'</p>'+demoCards+(demo?'':'<form id="auth-form" data-mode="'+(setup?'setup':'login')+'">'+(setup?'<label>Имя владельца<input class="field" name="name" required maxlength="60" autocomplete="name" placeholder="Например, Туан"></label>':'')+'<label>Логин<input class="field" name="login" required minlength="3" maxlength="30" autocomplete="username" placeholder="Введите логин"></label><label>Пароль<input class="field" name="password" type="password" required '+(setup?'minlength="8" autocomplete="new-password"':'autocomplete="current-password"')+' maxlength="128" placeholder="Введите пароль"></label><p class="dialog-feedback" id="auth-error" role="status"></p><button class="primary auth-submit" type="submit">'+(setup?'Создать аккаунт владельца':'Войти в систему')+'</button></form><p class="auth-access-note">'+(setup?'Аккаунты сотрудников добавляются владельцем в разделе «Сотрудники».':'Нет доступа? Обратитесь к владельцу ресторана.')+'</p>')+'<div class="auth-security-note"><span aria-hidden="true">⌑</span><span>'+(demo?'Демо использует синтетические данные и роли без пароля.':'Доступ предоставляется владельцем. Общей регистрации сотрудников нет.')+'</span></div></section></section>';
+}
+function demoEntry(mode,title,copy){return `<button class="demo-entry" data-demo-mode="${mode}"><span class="demo-entry-icon">${mode==='admin'?'A':'R'}</span><span><strong>${title}</strong><small>${copy}</small></span><b>→</b></button>`}
+async function publicDemoLogin(mode){
+ if(authBusy||busy)return;authBusy=true;fence();syncReady=false;
+ try{const r=await fetch('/api/demo-login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({mode}),signal:requestSignal()}),body=await r.json();if(!r.ok)throw Error(body.error||'Ошибка входа');publicDemo=true;authScreen=false;view=mode==='admin'?'admin':'floor';history.replaceState(null,'','#'+view);await refresh(true);}catch(e){flash(e.message);}finally{authBusy=false;}
 }
 async function authSubmit(form){
  if(authBusy||busy)return;authBusy=true;fence();syncReady=false;resetJournalView();
@@ -951,7 +956,7 @@ async function refresh(force=false){
  try{
   const response=await fetch('/api/state',{cache:'no-store',signal:requestSignal()}),next=await response.json();
   if(serial!==refreshSerial||busy||authBusy)return;
-  if(response.status===401){renderLogin(!!next.needsSetup);return;}
+  if(response.status===401){publicDemo=!!next.publicDemo;renderLogin(!!next.needsSetup,publicDemo);return;}
   if(!response.ok)throw Error();
   if(!validState(next)){
    syncReady=false;resetJournalView();state=undefined;authLayout(true);closeMutationDialogs();if(receipt?.open)receipt.close();root.innerHTML='<section class="panel empty">Сервер не поддерживает безопасные операции. Запустите обновлённый сервер V11A.</section>';return;
@@ -1048,6 +1053,7 @@ document.addEventListener('click',e=>{
  if(action==='mutation-reconcile'){void reconcilePending();return;}
  if(cancelStaleDialog(b))return;
  if(action==='logout'){logout();return;}
+ if(b.dataset.demoMode){publicDemoLogin(b.dataset.demoMode);return;}
  if(action==='discount-open'){discountDialog(id);return;}
  if(action==='discount-settings-open'&&owner()){discountSettings();return;}
  if(action==='cancel-select'||action==='split-select'||action==='discount-select'){

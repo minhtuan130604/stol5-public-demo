@@ -30,6 +30,16 @@ export function createAuth({file,now=Date.now}={}){
   login(input,ip){const key=loginKey(input.login),time=now(),bucket=failures.get(ip)||{count:0,until:time+60000};if(bucket.until<=time){bucket.count=0;bucket.until=time+60000;}if(bucket.count>=10)fail('Слишком много попыток. Попробуйте через минуту.',429);
    const u=users.find(x=>x.login===key&&x.active);if(!validPassword(input.password,u)){bucket.count++;failures.set(ip,bucket);fail('Неверный логин или пароль',401);}failures.delete(ip);return issue(u);},
   logout(req){sessions.delete(tokenOf(req));},
+  demoLogin(mode){
+   const user=mode==='admin'
+    ?{id:'public-demo-admin',login:'public-admin',name:'Демо · Администратор',role:'owner',refund:true,active:true}
+    :mode==='kassa'
+     ?{id:'public-demo-kassa',login:'public-kassa',name:'Демо · Касса',role:'cashier',refund:true,active:true}
+     :null;
+   if(!user)fail('Неизвестный режим демо',400);
+   if(!users.some(x=>x.id===user.id))users.push(user);
+   return issue(user);
+  },
   list(){return users.map(publicUser);},
   add(input){const login=validateLogin(input.login);if(users.some(u=>u.login===login))fail('Логин уже занят',409);if(!roles.includes(input.role)||input.role==='owner')fail('Неверная роль');const u={id:randomUUID(),login,name:validateName(input.name),role:input.role,refund:input.refund!==false,active:true,...hashPassword(input.password)};save([...users,u]);return publicUser(u);},
   update(input){const u=users.find(x=>x.id===input.id);if(!u||u.role==='owner')fail('Владельца нельзя изменить здесь',403);if(typeof input.active!=='boolean'||typeof input.refund!=='boolean')fail('Некорректные права');const next={...u,active:input.active,refund:input.refund,...(input.password?hashPassword(input.password):{})};save(users.map(x=>x.id===u.id?next:x));for(const [token,s] of sessions)if(s.id===u.id)sessions.delete(token);return publicUser(next);}
@@ -48,3 +58,13 @@ export function allowed(actor,action){
  return true;
 }
 export const isKnownAction=action=>knownActions.has(action);
+const publicKassaActions=new Set([
+ 'attendance-start','attendance-end','shift-open','shift-expense','shift-close',
+ 'delivery-add','delivery-ready','table-add','table-remove','physical-split','table-transfer','table-merge','cancel-sent',
+ 'refund','discount-apply','add','remove','service-all','service-many','service','notes','send','start','cash-pay','finish'
+]);
+export function publicAllowed(actor,action){
+ if(!actor||!knownActions.has(action))return false;
+ if(actor.role==='owner')return true;
+ return actor.role==='cashier'&&publicKassaActions.has(action);
+}

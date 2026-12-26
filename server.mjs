@@ -5,7 +5,7 @@ import { pathToFileURL, fileURLToPath } from 'node:url';
 import { resolve, dirname, basename, join, relative, isAbsolute, sep } from 'node:path';
 import { analyzeBusiness } from './analytics.mjs';
 import { createDesk } from './desk.mjs';
-import { createAuth, allowed } from './auth.mjs';
+import { createAuth, allowed, publicAllowed } from './auth.mjs';
 import { parseMutation } from './mutation.mjs';
 const assets={'/':['index.html','text/html'], '/style.css':['style.css','text/css'], '/polish.css':['polish.css','text/css'], '/app.js':['app.js','text/javascript'], '/mutation-journal.mjs':['mutation-journal.mjs','text/javascript']};
 const testActor={id:'test',login:'test',name:'Test',role:'owner',refund:true,active:true};
@@ -15,7 +15,7 @@ const visibleState=({ _mutationLedger, mutationProtocol, ...state },actor)=>{
  return {...state,attendance,actor,mutationProtocol:1,mutationActorBinding:1,mutationReconciliation:1,...(actor.role==='owner'?{analytics:analyzeBusiness(state)}:{})};
 };
 const cookie=(token,secure)=>'stol5_session='+token+'; HttpOnly; SameSite=Strict; Path=/; Max-Age=43200'+(secure?'; Secure':'');
-export function createServer(desk=createDesk(),{auth=createAuth(),unsafeTestOnly=false,requireKeyedMutations=false,requireOrigin=false,secureCookies=false}={}){
+export function createServer(desk=createDesk(),{auth=createAuth(),unsafeTestOnly=false,requireKeyedMutations=false,requireOrigin=false,secureCookies=false,publicDemo=false}={}){
  return http.createServer(async(req,res)=>{
   const reply=(status,data,type='application/json',headers={})=>{res.writeHead(status,{'Content-Type':type+'; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'",'X-Frame-Options':'DENY','Referrer-Policy':'no-referrer','Permissions-Policy':'camera=(), microphone=(), geolocation=()','Cross-Origin-Resource-Policy':'same-origin',...headers});res.end(type==='application/json'?JSON.stringify(data):data)};
   try{
@@ -27,8 +27,8 @@ export function createServer(desk=createDesk(),{auth=createAuth(),unsafeTestOnly
    let actor=unsafeTestOnly?testActor:auth.current(req);
    if(req.method==='GET'){
     if(path==='/api/version')return reply(200,{build:'V11A',apiRevision:25});
-    if(path==='/api/session')return reply(200,{user:actor,needsSetup:!unsafeTestOnly&&auth.needsSetup()});
-    if(!actor)return reply(401,{error:'Войдите в систему',needsSetup:auth.needsSetup()});
+    if(path==='/api/session')return reply(200,{user:actor,needsSetup:!unsafeTestOnly&&!publicDemo&&auth.needsSetup(),publicDemo});
+    if(!actor)return reply(401,{error:'Войдите в систему',needsSetup:!publicDemo&&auth.needsSetup(),publicDemo});
     if(path==='/api/analytics'){
      if(actor.role!=='owner')return reply(403,{error:'Только владелец'});
      const snapshot=desk.snapshot();
@@ -48,17 +48,21 @@ export function createServer(desk=createDesk(),{auth=createAuth(),unsafeTestOnly
     // Account revocation or permission change can happen while the body streams.
     actor=unsafeTestOnly?testActor:auth.current(req);
     try{
-     if(path==='/api/setup'||path==='/api/login'){
+      if(publicDemo&&path==='/api/demo-login'){
+       const result=auth.demoLogin(input.mode);
+       return reply(200,{user:result.user,publicDemo},'application/json',{'Set-Cookie':cookie(result.token,secureCookies)});
+      }
+      if(path==='/api/setup'||path==='/api/login'){
        const remote=req.socket.remoteAddress,local=['127.0.0.1','::1','::ffff:127.0.0.1'].includes(remote)&&/^(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(req.headers.host||'');
        const result=path==='/api/setup'?auth.signup(input,local):auth.login(input,remote);
        return reply(200,{user:result.user},'application/json',{'Set-Cookie':cookie(result.token,secureCookies)});
      }
      if(path==='/api/logout'){auth.logout(req);return reply(200,{ok:true},'application/json',{'Set-Cookie':'stol5_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0'});}
-     if(!actor)return reply(401,{error:'Войдите в систему',needsSetup:auth.needsSetup()});
+      if(!actor)return reply(401,{error:'Войдите в систему',needsSetup:!publicDemo&&auth.needsSetup(),publicDemo});
      if(path==='/api/mutation-status'){
        if(req.headers['x-stol5-actor']!==actor.id)return reply(409,{status:'CONFLICT',error:'Учётная запись изменилась. Войдите заново.',code:'ACTOR_CHANGED'});
        let request;try{request=parseMutation(input);}catch(e){return reply(e.status||400,{error:e.message,code:e.code||'INVALID_MUTATION'});}
-       if(!allowed(actor,input.action))return reply(403,{error:'Недостаточно прав'});
+       if(!(publicDemo?publicAllowed(actor,input.action):allowed(actor,input.action)))return reply(403,{error:'Недостаточно прав'});
        const current=desk.snapshot(),rows=current._mutationLedger??[],matches=rows.filter(row=>row.requestId===request.requestId);
        const response={instance:current.instance,revision:current.version};
        if(!matches.length)return reply(200,{status:'UNKNOWN',...response});
@@ -75,7 +79,7 @@ export function createServer(desk=createDesk(),{auth=createAuth(),unsafeTestOnly
      if((path==='/api/action'||path==='/api/users')&&req.headers['x-stol5-actor']!==undefined&&req.headers['x-stol5-actor']!==actor.id)
       return reply(409,{error:'Учётная запись изменилась. Войдите заново.',code:'ACTOR_CHANGED'});
      if(path==='/api/action'){
-       if(typeof input?.action!=='string'||!allowed(actor,input.action))return reply(403,{error:'Недостаточно прав'});
+       if(typeof input?.action!=='string'||!(publicDemo?publicAllowed(actor,input.action):allowed(actor,input.action)))return reply(403,{error:'Недостаточно прав'});
        if(requireKeyedMutations&&!Object.hasOwn(input,'mutation'))return reply(428,{error:'Требуется ключевой запрос',code:'KEYED_MUTATION_REQUIRED'});
        const prepare=payload=>{
         if(payload.action==='attendance-save'){
@@ -94,7 +98,10 @@ export function createServer(desk=createDesk(),{auth=createAuth(),unsafeTestOnly
      }
      if(path==='/api/users'){
        if(actor.role!=='owner')return reply(403,{error:'Только владелец'});
-       if(input.action==='add')auth.add(input);else if(input.action==='update')auth.update(input);else return reply(400,{error:'Неизвестная операция'});
+       if(publicDemo&&input.action==='add')auth.add({...input,role:'cashier'});
+       else if(input.action==='add')auth.add(input);
+       else if(input.action==='update')auth.update(input);
+       else return reply(400,{error:'Неизвестная операция'});
        return reply(200,{users:auth.list()});
      }
     }catch(e){
@@ -139,6 +146,7 @@ if(process.argv[1] && import.meta.url===pathToFileURL(resolve(process.argv[1])).
  const mode=process.env.STOL5_STORAGE??'json';
  if(!['json','sqlite'].includes(mode))throw Error('Неизвестный STOL5_STORAGE');
  const sqliteMode=mode==='sqlite';
+ const flag=name=>['1','true','yes'].includes(String(process.env[name]??'').toLowerCase());
  let storage,revision=0;
  try{
   let initial,authFile;
@@ -154,6 +162,10 @@ if(process.argv[1] && import.meta.url===pathToFileURL(resolve(process.argv[1])).
   }else{
    authFile=resolve(process.env.STOL5_USERS||fileURLToPath(new URL('./stol5-users.json',import.meta.url)));
    try{initial=JSON.parse(readFileSync(file,'utf8'));}catch(e){if(e.code!=='ENOENT')throw e;}
+   if(!initial&&flag('STOL5_DEMO_SEED')){
+    initial=JSON.parse(readFileSync(fileURLToPath(new URL('./stol5-data.demo.json',import.meta.url)),'utf8'));
+    authFile=fileURLToPath(new URL('./stol5-users.demo.json',import.meta.url));
+   }
   }
   const desk=createDesk({initial,persist(state){
    const {menu,catalog,menuGroups,translations,...local}=state;
@@ -163,8 +175,7 @@ if(process.argv[1] && import.meta.url===pathToFileURL(resolve(process.argv[1])).
   }});
   const auth=createAuth({file:authFile});
   if(storage&&!initial){const {menu,catalog,menuGroups,translations,...local}=desk.snapshot();revision=storage.save(local,revision);}
-  const flag=name=>['1','true','yes'].includes(String(process.env[name]??'').toLowerCase());
-  const running=createServer(desk,{auth,requireKeyedMutations:flag('STOL5_REQUIRE_KEYED_MUTATIONS'),requireOrigin:flag('STOL5_REQUIRE_ORIGIN'),secureCookies:flag('STOL5_SECURE_COOKIES')});
+   const running=createServer(desk,{auth,publicDemo:flag('STOL5_PUBLIC_DEMO'),requireKeyedMutations:flag('STOL5_REQUIRE_KEYED_MUTATIONS'),requireOrigin:flag('STOL5_REQUIRE_ORIGIN'),secureCookies:flag('STOL5_SECURE_COOKIES')});
   running.once('error',error=>{storage?.close();console.error(error);process.exitCode=1;});
   running.listen(port,host,()=>console.log('Стол 5: http://'+host+':'+running.address().port+'  |  V11A · ДЕМО'));
   if(storage){
