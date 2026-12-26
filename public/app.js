@@ -16,7 +16,7 @@ const names={draft:'Не отправлено',sent:'Для кухни',paid:'О
 const btn=(label,action,id='',cl='',disabled=false)=>'<button type="button" class="'+cl+'" data-action="'+action+'" data-id="'+esc(id)+'" '+(disabled?'disabled':'')+'>'+label+'</button>';
 const clock=at=>new Date(at).toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit',timeZone:'Europe/Moscow'});
 const tag=(s)=>'<span class="tag '+s+'">'+names[s]+'</span>';
-let view=['tables','floor','kitchen','cash','history','report','admin'].includes(location.hash.slice(1))?location.hash.slice(1):'floor';
+let view=['tables','floor','kitchen','cash','history','report','admin','more'].includes(location.hash.slice(1))?location.hash.slice(1):'tables';
 let mobileOrderTab='menu',mobileCashTab='items',hallFilter='all';
 let state,table=5,category='Супы',subcat='',query='',selected=new Set(),busy=false,toastTimer;
 let refreshInFlight=false,refreshQueued=false,refreshSerial=0,syncReady=false,pendingMutation=null,recoveryBroken=false,reconcileArmed=false,journalReady=false,journalForeign=false,journalBusy=false,publicDemo=false;
@@ -201,8 +201,9 @@ async function reconcilePending(){
  }catch(e){journalFailure(e);}
  finally{busy=false;render();if(refreshQueued)void refresh(true);}
 }
-function flash(msg){const node=document.querySelector('#toast');node.textContent=msg;node.hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>node.hidden=true,3200);}
-function heading(kicker,title,sub){return '<section class="intro page-intro"><div><p class="eyebrow">'+kicker+'</p><h1>'+title+'</h1></div><p class="page-description">'+sub+'</p></section>'}
+function clearToast(){clearTimeout(toastTimer);toastTimer=undefined;const node=document.querySelector('#toast');if(node){node.hidden=true;node.textContent='';}}
+function flash(msg){clearToast();const node=document.querySelector('#toast');if(!node)return;node.textContent=msg;node.hidden=false;toastTimer=setTimeout(clearToast,3200);}
+function heading(kicker,title,sub){return '<section class="intro page-intro"><div>'+(kicker?'<p class="eyebrow">'+kicker+'</p>':'')+'<h1>'+title+'</h1></div>'+(sub?'<p class="page-description">'+sub+'</p>':'')+'</section>'}
 function side(title,label,html,extra=''){return '<aside class="panel side" id="order-panel"><div class="section-head"><div class="eyebrow">'+label+'</div><h2>'+title+'</h2></div>'+html+extra+'</aside>'}
 const tableDialog=document.querySelector('#table-dialog'), historyDialog=document.querySelector('#history-dialog');
 let tableFilter='', managing=false, historyPage=0, historyFilter='all';
@@ -220,7 +221,7 @@ const ticketNo=o=>o.ticketNumber?'Талон № '+String(o.ticketNumber).padSta
 const kitchenActive=o=>!o.legacyArchive&&state.tables.some(t=>t.orderId===o.orderId&&t.items.length);
 let ticketFilter='open',ticketQuery='',historyQuery='',newService='here';
 
-const sectionNames={tables:'Зал / Столы',floor:'Зал / Заказы',kitchen:'Кухня / Талоны',cash:'Касса / Расчёт',history:'История / Заказы',admin:'Управление / Ресторан',report:'Касса / Отчёт'};
+const sectionNames={tables:'Зал / Столы',floor:'Зал / Заказы',kitchen:'Кухня / Талоны',cash:'Касса / Расчёт',history:'История / Заказы',admin:'Управление / Ресторан',report:'Касса / Отчёт',more:'Ещё'};
 const methodName=method=>({sbp:'СБП / QR',cash:'Наличные',card:'Банковская карта',transfer:'Перевод',yandex:'Яндекс Еда (внешняя оплата)'})[method]??'Неизвестно';
 const cashDialog=document.querySelector('#cash-dialog');
 const serviceDialog=document.querySelector('#service-dialog');
@@ -230,23 +231,28 @@ let analyticsPeriod='day',reportDates={start:'',end:''},analyticsCustom=null,app
 let adminTab='report',adminQuery='',adminCat='all',staff=[],staffLoaded=false,authScreen=false,authBusy=false;
 const actor=()=>state?.actor??{role:'owner',refund:true};
 const owner=()=>actor().role==='owner';
+const displayRole=()=>actor().id==='public-demo-admin'?'Администратор':actor().id==='public-demo-kassa'?'Касса':({owner:'Владелец',manager:'Менеджер',cashier:'Кассир',waiter:'Официант'})[actor().role]||'';
 const canManageTables=()=>['owner','manager'].includes(actor().role);
 const canShift=()=>['owner','manager','cashier'].includes(actor().role);
 const canRefund=()=>owner()||actor().refund===true;
 const cashSummary=p=>p.method==='cash'?'<small>Получено: '+money(p.received)+' · Сдача: '+money(p.change)+'</small>':'';
 const dateTime=at=>new Intl.DateTimeFormat('ru-RU',{dateStyle:'short',timeStyle:'short',timeZone:'Europe/Moscow'}).format(at);
 function tables(){
- const count=state.tables.filter(t=>t.items.length&&t.source!=='yandex').length, current=state.tables.find(t=>t.id===table);
- return '<div class="table-bar"><div><strong>'+(current?placeName(current):'Нет столов')+'</strong><small>'+(current?(current.items.length?'Открыт · ':'Свободен · '):'')+'Открыто: '+count+' из '+state.tables.filter(t=>t.source!=='yandex').length+'</small></div><div class="table-actions">'+btn('Выбрать','table-picker','','small',!current)+(canManageTables()?btn('Настроить','table-manage','','small'):'')+'</div></div>';
+ const current=state.tables.find(t=>t.id===table);
+ const back=view==='floor'?'<button type="button" data-view="tables" class="table-back" aria-label="Вернуться в зал"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg></button>':'';
+ return '<div class="table-bar compact-table-bar'+(view==='floor'?' order-table-bar':'')+'"><div class="table-context">'+back+'<div><strong>'+(current?placeName(current):'Нет столов')+'</strong><small>'+(current?(current.items.length?'Открыт':'Свободен'):'')+'</small></div></div><div class="table-actions">'+(view==='floor'&&current?'<button type="button" data-action="table-picker" class="small table-quick-switch" aria-label="Выбрать другой стол">Сменить стол</button>':btn('Выбрать стол','table-picker','','small',!current))+(!current&&canManageTables()?btn('Настроить','table-manage','','small'):'')+'</div></div>';
 }
 function hall(){
  const physical=state.tables.filter(t=>t.source!=='yandex');const free=physical.filter(t=>!t.items.length).length,active=physical.length-free;
  const listed=physical.filter(t=>hallFilter==='all'||(hallFilter==='free'?!t.items.length:t.items.length)),deliveries=state.tables.filter(t=>t.source==='yandex');
- const card=t=>btn('<span class="hall-label"><strong>'+placeName(t)+'</strong><span class="hall-dot '+(t.items.length?'occupied':'')+'"></span></span><small>'+(t.items.length?'Открыт · '+t.items.length+' поз.':'Свободен')+'</small><b>'+(t.items.length?money(sum(t.items)):'—')+'</b>','hall-open',t.id,'hall-card'+(t.items.length?' occupied':''));
- return heading('ЗАЛ','Столы','Выберите стол, чтобы открыть заказ.')+
- '<div class="hall-toolbar"><div class="hall-filters">'+[['all','Все',physical.length],['free','Свободные',free],['open','Открытые',active]].map(([id,label,n])=>btn('<span>'+label+'</span><b>'+n+'</b>','hall-filter',id,hallFilter===id?'chosen':'')).join('')+'</div><div class="hall-actions">'+(canManageTables()?btn('Настроить столы','table-manage','','small'):'')+btn('＋ Заказ Яндекс Еда','delivery-new','','primary')+'</div></div>'+
+ const card=t=>{
+  const occupied=t.items.length>0;
+  return btn('<span class="hall-label"><strong>'+placeName(t)+'</strong><span class="hall-dot '+(occupied?'occupied':'')+'" aria-hidden="true"></span></span><small class="hall-status">'+(occupied?'Открыт · '+t.items.length+' поз.':'Свободен')+'</small>'+(occupied?'<b>'+money(sum(t.items))+'</b>':''),'hall-open',t.id,'hall-card'+(occupied?' occupied':''));
+ };
+ return '<div class="hall-page">'+heading('','Зал','')+
+ '<div class="hall-toolbar"><div class="hall-filters">'+[['all','Все',physical.length],['free','Свободные',free],['open','Открытые',active]].map(([id,label,n])=>btn('<span>'+label+'</span><b>'+n+'</b>','hall-filter',id,hallFilter===id?'chosen':'')).join('')+'</div>'+(canManageTables()?btn('Настроить столы','table-manage','','small hall-settings'):'')+'</div>'+
  '<section class="hall-grid">'+(listed.map(card).join('')||'<p class="panel empty">Нет столов в этой категории.</p>')+'</section>'+
- (deliveries.length?'<h2 class="section-title">Доставка · '+deliveries.length+'</h2><section class="hall-grid delivery-grid">'+deliveries.map(card).join('')+'</section>':'');
+ '<section class="hall-delivery"><div class="hall-delivery-head"><h2>Яндекс Еда'+(deliveries.length?' · '+deliveries.length:'')+'</h2>'+btn('＋ Заказ','delivery-new','','small hall-delivery-add')+'</div>'+(deliveries.length?'<div class="hall-grid delivery-grid">'+deliveries.map(card).join('')+'</div>':'')+'</section></div>';
 }
 function tableEntries(){
  const key=tableFilter.trim().replace(/^стол\s*/i,'');
@@ -267,16 +273,20 @@ function eventRows(events=[]){
 }
 const returned=o=>o.refunds.reduce((n,r)=>n+r.amount,0);
 const orderStatus=o=>o.status==='cancelled'?'Отменён':o.source==='yandex'?(o.fulfillment==='ready'?'Готов · Яндекс':'Архив · Яндекс'):o.refunds.length&&returned(o)===o.amount?'Возвращён':returned(o)>0?'Частичный возврат':'Оплачен';
+const compactOrderRef=o=>o.orderNumber?'№ '+String(o.orderNumber).padStart(3,'0'):'Старый заказ';
+const historyStatusClass=o=>o.status==='cancelled'?'cancelled':returned(o)>0?'refunded':'paid';
 function ordersHistory(){
- const list=state.orders.filter(o=>o.source!=='yandex').filter(o=>!historyQuery||normalize([placeName(o),orderNo(o),dateTime(o.at)].join(' ')).includes(normalize(historyQuery))).filter(o=>historyFilter==='all'||(historyFilter==='refunds'?returned(o)>0:returned(o)===0));
+ const matches=state.orders.filter(o=>o.source!=='yandex').filter(o=>!historyQuery||normalize([placeName(o),orderNo(o),dateTime(o.at)].join(' ')).includes(normalize(historyQuery)));
+ const list=matches.filter(o=>historyFilter==='all'||(historyFilter==='refunds'?returned(o)>0:returned(o)===0));
  const max=Math.max(0,Math.ceil(list.length/12)-1);historyPage=Math.min(max,Math.max(0,historyPage));
  const rows=list.slice(historyPage*12,historyPage*12+12).map(o=>btn(
-  '<span><strong>'+placeName(o)+'</strong><small>'+orderNo(o)+' · '+dateTime(o.at)+' · '+o.lines.length+' поз.</small></span><span class="history-amount"><strong>'+money(o.listedAmount??o.amount)+'</strong><small class="'+(returned(o)?'refunded':'')+'">'+orderStatus(o)+'</small></span><span aria-hidden="true">›</span>',
+  '<span class="feed-row-main"><strong>'+placeName(o)+'</strong><small>'+compactOrderRef(o)+' · '+dateTime(o.at)+'</small><small>'+o.lines.length+' поз.</small></span><span class="history-amount feed-row-meta"><strong>'+money(o.listedAmount??o.amount)+'</strong><small class="feed-status '+historyStatusClass(o)+'">'+orderStatus(o)+'</small></span><span class="feed-chevron" aria-hidden="true">›</span>',
   'history-open',o.id,'history-row')).join('');
- return heading('04 / ЗАКАЗЫ','История заказов','Продажи заведения, оплаты и возвраты. Заказы доставки доступны в архиве кухни.')+
- '<input class="field" id="history-search" type="search" placeholder="Поиск по номеру, дате, столу" value="'+esc(historyQuery)+'"><div class="categories">'+[['all','Все'],['paid','Без возврата'],['refunds','С возвратом']].map(([id,label])=>btn(label,'history-filter',id,historyFilter===id?'chosen':'')).join('')+'</div>'+
- '<section class="panel">'+(rows||'<p class="empty">Нет заказов в этой категории.</p>')+'</section>'+
- (max?'<div class="pagination">'+btn('Назад','history-page',-1,'small',historyPage===0)+'<span>'+(historyPage+1)+' / '+(max+1)+'</span>'+btn('Далее','history-page',1,'small',historyPage===max)+'</div>':'');
+ const filters=[['all','Все',matches.length],['paid','Без возврата',matches.filter(o=>returned(o)===0).length],['refunds','С возвратом',matches.filter(o=>returned(o)>0).length]];
+ return '<div class="feed-page history-feed">'+heading('','История заказов','')+
+ '<div class="feed-toolbar"><div class="categories feed-filters">'+filters.map(([id,label,n])=>btn(label+' · '+n,'history-filter',id,historyFilter===id?'chosen':'')).join('')+'</div><input class="field feed-search" id="history-search" type="search" aria-label="Поиск заказов" placeholder="Номер, дата или стол" value="'+esc(historyQuery)+'"></div>'+
+ '<section class="panel feed-list">'+(rows||'<div class="empty feed-empty">'+(historyQuery.trim()?'По вашему запросу ничего не найдено.':historyFilter==='refunds'?'Нет заказов с возвратом.':'Нет заказов в этой категории.')+'</div>')+'</section>'+
+ (max?'<div class="pagination">'+btn('Назад','history-page',-1,'small',historyPage===0)+'<span>'+(historyPage+1)+' / '+(max+1)+'</span>'+btn('Далее','history-page',1,'small',historyPage===max)+'</div>':'')+'</div>';
 }
 function openOrder(id,mode='detail'){
  const o=state.orders.find(o=>o.id===id);if(!o)return;
@@ -290,7 +300,7 @@ function openOrder(id,mode='detail'){
    const old=refunded.has(i.id);
    return mode==='refund'&&!old?'<label class="line choice"><input type="checkbox" name="unit" value="'+esc(i.id)+'" data-price="'+i.price+'">'+fields+'</label>':'<div class="line '+(old?'returned-line':'')+'">'+fields+(old?'<span class="tag refunded">Возвращено</span>':'')+'</div>';
  }).join('');
- const payments=o.payments.map(p=>'<div class="line"><span>'+methodName(p.method)+'<small>'+dateTime(p.at)+'</small>'+cashSummary(p)+'</span><b>'+money(p.amount)+'</b>'+btn('Повторная печать','reprint',p.id,'small')+'</div>').join('');
+ const payments=o.payments.map(p=>'<div class="line history-payment-row"><span>'+methodName(p.method)+'<small>'+dateTime(p.at)+'</small>'+cashSummary(p)+'</span><b>'+money(p.amount)+'</b>'+btn('Повторная печать','reprint',p.id,'small')+'</div>').join('');
  const refunds=o.refunds.map(r=>'<div class="line"><span>'+esc(r.reason)+'<small>'+(r.actor?esc(r.actor.name)+' · ':'')+dateTime(r.at)+'</small></span><b>− '+money(r.amount)+'</b></div>').join('');
  const header='<div class="dialog-head"><h2 id="history-title">'+(mode==='refund'?'Возврат · ':'Заказ · ')+placeName(o)+'</h2>'+btn('Закрыть','history-close','','small')+'</div><p class="note-help">'+dateTime(o.at)+' · '+orderNo(o)+' · '+(mode==='refund'?'ДЕМО, деньги не списываются и не возвращаются':orderStatus(o))+'</p>';
  if(o.source==='yandex'&&o.fulfillment==='ready'){
@@ -314,7 +324,7 @@ function catalogMenu(){
  const terms=searchText(query).trim().split(/\s+/).filter(Boolean);
  const listed=state.catalog.filter(m=>m.active!==false&&m.variants.some(v=>v.active!==false)).filter(m=>terms.length?terms.every(w=>searchText([m.name,m.nameVi,m.cat,m.sub,m.desc,...m.variants.flatMap(v=>[v.label,v.labelVi])].join(' ')).includes(w)):m.cat===category&&(!subcat||m.sub===subcat));
  const sections=Map.groupBy(listed,m=>terms.length?m.cat:(m.sub||m.cat));
- return '<div class="catalog-count">'+(terms.length?'Найдено: ':'Позиций: ')+listed.length+'</div>'+
+ return '<div class="catalog-count'+(terms.length?'':' catalog-browse-count')+'">'+(terms.length?'Найдено: ':'Позиций: ')+listed.length+'</div>'+
  (listed.length?[...sections].map(([heading,items])=>'<section class="catalog-section" aria-label="'+esc(heading)+'">'+((sections.size>1||terms.length)?'<h3>'+esc(heading)+'</h3>':'')+'<div class="catalog-grid">'+items.map(productTile).join('')+'</div></section>').join(''):'<div class="empty panel">Ничего не найдено. Попробуйте другое название.</div>');
 }
 function productTile(m){
@@ -356,10 +366,10 @@ function floor(t){
  };
  const newGroups=groups.filter(g=>g[0].kitchen==='draft'),sentGroups=groups.filter(g=>g[0].kitchen==='sent');
  const list=(newGroups.length?'<div class="order-list-label"><span>Новые блюда</span><b>'+draft.length+'</b></div>'+newGroups.map(groupRow).join(''):'')+(sentGroups.length?'<div class="order-list-label sent-list-label"><span>Отправлено на кухню</span><b>'+sentGroups.reduce((n,g)=>n+g.length,0)+'</b></div>'+sentGroups.map(groupRow).join(''):'');
- const orderPanel='<aside class="panel side order-side" id="order-panel"><div class="section-head order-side-head"><div><div class="eyebrow">'+orderNo(t)+'</div><h2>'+placeName(t)+'</h2></div>'+(t.id>0&&t.items.length?btn('Действия с заказом','order-actions','','small'):'')+'</div>'+serviceControls(t)+'<div class="order-scroll" id="order-scroll">'+(list||'<div class="empty order-empty"><span class="empty-icon">＋</span><b>Добавьте блюда</b><small>Выберите позицию в меню.</small></div>')+(t.events?.length?'<details id="order-events" data-keep-open class="history-ops order-events"><summary>Изменения заказа · '+t.events.length+'</summary>'+eventRows(t.events)+'</details>':'')+'</div><div class="bottom order-footer"><div class="total"><span>Всего за стол<small>'+t.items.length+' порц.</small></span><strong>'+money(sum(t.items))+'</strong></div><div class="order-footer-actions">'+btn('Печать на кухню'+(draft.length?' · '+draft.length:''),'send','','primary',busy||!draft.length)+btn(t.source==='yandex'?'К сборке →':'К оплате →','go-cash','','secondary order-checkout',!t.items.some(i=>i.kitchen==='sent'&&i.payment!=='paid'))+'</div></div></aside>';
+ const orderPanel='<aside class="panel side order-side" id="order-panel"><div class="section-head order-side-head"><div><div class="eyebrow">'+(t.items.length?orderNo(t):'Новый заказ')+'</div><h2>'+placeName(t)+'</h2></div>'+(t.id>0&&t.items.length?btn('Действия с заказом','order-actions','','small'):'')+'</div>'+serviceControls(t)+'<div class="order-scroll" id="order-scroll">'+(list||'<div class="empty order-empty"><span class="empty-icon">＋</span><b>Добавьте блюда</b><small>Выберите позицию в меню.</small></div>')+(t.events?.length?'<details id="order-events" data-keep-open class="history-ops order-events"><summary>Изменения заказа · '+t.events.length+'</summary>'+eventRows(t.events)+'</details>':'')+'</div><div class="bottom order-footer"><div class="total"><span>Всего за стол<small>'+t.items.length+' порц.</small></span><strong>'+money(sum(t.items))+'</strong></div><div class="order-footer-actions">'+btn('Печать на кухню'+(draft.length?' · '+draft.length:''),'send','','primary',busy||!draft.length)+btn(t.source==='yandex'?'К сборке →':'К оплате →','go-cash','','secondary order-checkout',!t.items.some(i=>i.kitchen==='sent'&&i.payment!=='paid'))+'</div></div></aside>';
  const mobile=t.items.length&&mobileOrderTab==='menu'?'<div class="mobile-dock"><span><small>'+placeName(t)+' · '+t.items.length+' поз.</small><b>'+money(sum(t.items))+'</b></span>'+btn('К заказу →','jump','','primary')+'</div>':'';
  const mobileTabs='<div class="mobile-work-tabs" aria-label="Заказ на телефоне">'+btn('Меню','order-mobile-tab','menu',mobileOrderTab==='menu'?'chosen':'')+btn('Заказ · '+t.items.length,'order-mobile-tab','order',mobileOrderTab==='order'?'chosen':'')+'</div>';
- return '<div class="order-page-title"><div><span class="eyebrow">ЗАЛ / ЗАКАЗЫ</span><h1>Приём заказа</h1></div></div>'+tables()+mobileTabs+'<section class="split order-layout mobile-order-'+mobileOrderTab+'"><div class="catalog-workspace panel"><div class="catalog-tools"><div class="search-wrap"><span aria-hidden="true">⌕</span><input id="menu-search" type="search" aria-label="Поиск по меню" placeholder="Поиск по всему меню" autocomplete="off" value="'+esc(query)+'"></div>'+menuControls()+(t.source==='yandex'?'<div class="source-banner">ЯНДЕКС ЕДА · № '+esc(t.ref)+' · С СОБОЙ</div>':'')+'</div><div class="'+(state.catalog?'product-menu':'menu')+'" id="menu-grid">'+menuCards()+'</div></div>'+orderPanel+'</section>'+mobile;
+ return tables()+mobileTabs+'<section class="split order-layout mobile-order-'+mobileOrderTab+'"><div class="catalog-workspace panel"><div class="catalog-tools"><div class="search-wrap"><span aria-hidden="true">⌕</span><input id="menu-search" type="search" aria-label="Поиск по меню" placeholder="Найти блюдо" autocomplete="off" value="'+esc(query)+'"></div>'+menuControls()+(t.source==='yandex'?'<div class="source-banner">ЯНДЕКС ЕДА · № '+esc(t.ref)+' · С СОБОЙ</div>':'')+'</div><div class="'+(state.catalog?'product-menu':'menu')+'" id="menu-grid">'+menuCards()+'</div></div>'+orderPanel+'</section>'+mobile;
 }
 const noteCount=(n,total)=>n===total&&total>1?'Все порции: ':total>1?n+' '+(n===1?'порция':n%10>=2&&n%10<=4&&!(n%100>=12&&n%100<=14)?'порции':'порций')+' — ':'';
 function groupedKitchenLines(lines){
@@ -383,9 +393,9 @@ function noticeHtml(j){
 function kitchenDetails(key){
  const jobs=state.tickets.filter(j=>ticketKey(j)===key).sort(chronological);
  if(!jobs.length)return;
- const first=jobs[0],batches=Map.groupBy(jobs,t=>t.batchGroup||t.id);
+ const first=jobs[0],live=state.tables.find(t=>t.orderId===key&&t.items.length),batches=Map.groupBy(jobs,t=>t.batchGroup||t.id);
  const detail=[...batches.values()].map((batch,i)=>'<section class="ticket-batch"><div class="batch-time">'+(batch[0].kind?noticeTitle(batch[0]):i===0?'Первый заказ':'Дозаказ')+' · '+dateTime(batch[0].at)+(batch[0].actor?' · '+esc(batch[0].actor.name):'')+'</div>'+batch.map(j=>j.kind?noticeHtml(j):'<div class="ticket-heading '+(j.service==='away'?'away':'')+'"><b>'+serviceName(j.service)+'</b><small>'+ticketNo(j)+'</small></div>'+groupedKitchenLines(j.lines)).join('')+'<div class="bottom">'+btn('Повторная печать','ticket-group',batch[0].id,'secondary')+'</div></section>').join('');
- historyDialog.innerHTML='<div class="dialog-head"><h2 id="history-title">'+placeName(first)+'</h2>'+btn('Закрыть','history-close','','small')+'</div><p class="note-help">'+orderNo(first)+' · '+dateTime(first.at)+' МСК · '+(kitchenActive(first)?'Открыт':'Архив')+'</p><div class="panel kitchen-detail">'+detail+'</div>';
+ historyDialog.innerHTML='<div class="dialog-head"><h2 id="history-title">'+placeName(live??first)+'</h2>'+btn('Закрыть','history-close','','small')+'</div><p class="note-help">'+orderNo(first)+' · '+dateTime(first.at)+' МСК · '+(kitchenActive(first)?'Открыт':'Архив')+(live&&placeName(live)!==placeName(first)?' · Исходный: '+placeName(first):'')+'</p><div class="panel kitchen-detail">'+detail+'</div>';
  openDialog(historyDialog);
 }
 let kitchenPage=0;
@@ -393,7 +403,7 @@ function kitchen(){
  const active=state.tickets.filter(kitchenActive),archived=state.tickets.filter(t=>!kitchenActive(t));
  const openGroups=Map.groupBy(active,ticketKey),archiveGroups=Map.groupBy(archived,ticketKey);
  const items=[...(ticketFilter==='open'?openGroups:archiveGroups).entries()]
- .filter(([,jobs])=>!ticketQuery||jobs.some(t=>normalize([placeName(t),orderNo(t),ticketNo(t),dateTime(t.at)].join(' ')).includes(normalize(ticketQuery))))
+ .filter(([key,jobs])=>!ticketQuery||jobs.some(t=>normalize([placeName(t),orderNo(t),ticketNo(t),dateTime(t.at)].join(' ')).includes(normalize(ticketQuery)))||state.tables.some(t=>t.orderId===key&&t.items.length&&normalize(placeName(t)).includes(normalize(ticketQuery))))
  .map(([key,jobs])=>({key,jobs:jobs.sort(chronological)}))
  .sort((a,b)=>ticketFilter==='open'?chronological(a.jobs[0],b.jobs[0]):-chronological(a.jobs[0],b.jobs[0]));
  const max=Math.max(0,Math.ceil(items.length/12)-1);kitchenPage=Math.min(max,Math.max(0,kitchenPage));
@@ -403,10 +413,10 @@ function kitchen(){
   const qty=currentSent?currentSent.length:sent.reduce((n,j)=>n+j.lines.reduce((a,l)=>a+l.qty,0),0),canceled=notices.filter(j=>j.kind==='cancel').reduce((n,j)=>n+j.lines.reduce((a,l)=>a+l.qty,0),0);
   const services=[...new Set((currentSent??sent).map(j=>j.service))],mode=services.length>1?'В зале / С собой':services[0]==='away'?'С собой':'В зале';
   const label=sent.length?ticketNo(sent[0]):ticketNo(first);
-  return btn('<span class="kitchen-row-main"><strong>'+placeName(first)+'</strong><small>'+orderNo(first)+' · '+dateTime(first.at)+' МСК</small><small>'+label+(jobs.length>1?' · '+jobs.length+' тал.':'')+(last.at!==first.at?' · Обновлён '+clock(last.at):'')+'</small></span><span class="history-amount kitchen-row-meta"><strong>'+qty+' поз.</strong><small>'+mode+'</small>'+(notices.length?'<span class="kitchen-alert">'+(canceled?'Отмена: '+canceled+' · ':'')+'Изменения: '+notices.length+'</span>':'')+'</span><span aria-hidden="true">›</span>','kitchen-detail',key,'history-row kitchen-row');
+  return btn('<span class="kitchen-row-main feed-row-main"><strong>'+placeName(live??first)+'</strong><small>'+compactOrderRef(first)+' · '+dateTime(first.at)+' МСК</small><small>'+label+(jobs.length>1?' · '+jobs.length+' тал.':'')+(last.at!==first.at?' · Обновлён '+clock(last.at):'')+'</small></span><span class="history-amount kitchen-row-meta"><strong>'+qty+' поз.</strong><small>'+mode+'</small>'+(notices.length?'<span class="kitchen-alert">'+(canceled?'Отмена: '+canceled+' · ':'')+'Изменения: '+notices.length+'</span>':'')+'</span><span class="feed-chevron" aria-hidden="true">›</span>','kitchen-detail',key,'history-row kitchen-row');
  }).join('');
- return heading('02 / КУХНЯ','Кухонные талоны','Нажмите на заказ, чтобы открыть блюда, примечания, изменения и повторную печать.')+
- '<div class="categories">'+btn('Открытые · '+openGroups.size,'ticket-filter','open',ticketFilter==='open'?'chosen':'')+btn('Архив · '+archiveGroups.size,'ticket-filter','archive',ticketFilter==='archive'?'chosen':'')+'</div><input class="field" id="ticket-search" type="search" placeholder="Номер талона, заказа или дата" value="'+esc(ticketQuery)+'">'+(feed?'<section class="panel kitchen-list">'+feed+'</section>':'<section class="panel empty">Нет талонов в этой категории.</section>')+(max?'<div class="pagination">'+btn('Назад','ticket-page',-1,'small',kitchenPage===0)+'<span>'+(kitchenPage+1)+' / '+(max+1)+'</span>'+btn('Далее','ticket-page',1,'small',kitchenPage===max)+'</div>':'');
+ return '<div class="feed-page kitchen-feed">'+heading('','Кухонные талоны','')+
+ '<div class="feed-toolbar"><div class="categories feed-filters">'+btn('Открытые · '+openGroups.size,'ticket-filter','open',ticketFilter==='open'?'chosen':'')+btn('Архив · '+archiveGroups.size,'ticket-filter','archive',ticketFilter==='archive'?'chosen':'')+'</div><input class="field feed-search" id="ticket-search" type="search" aria-label="Поиск талонов" placeholder="Стол, номер или дата" value="'+esc(ticketQuery)+'"></div>'+(feed?'<section class="panel kitchen-list feed-list">'+feed+'</section>':'<section class="panel empty feed-empty">'+(ticketQuery.trim()?'По вашему запросу ничего не найдено.':ticketFilter==='open'?'Нет открытых талонов.':'Архив пока пуст.')+'</section>')+(max?'<div class="pagination">'+btn('Назад','ticket-page',-1,'small',kitchenPage===0)+'<span>'+(kitchenPage+1)+' / '+(max+1)+'</span>'+btn('Далее','ticket-page',1,'small',kitchenPage===max)+'</div>':'')+'</div>';
 }
 function deliveryQueue(){
  const list=state.tables.filter(t=>t.source==='yandex');
@@ -418,18 +428,19 @@ function deliveryCash(t){
  const rows=t.items.map(i=>'<div class="line"><span><strong>'+esc(i.name)+'</strong>'+viLine(i.name,i.nameVi)+(i.note?'<span class="note-preview">'+esc(i.note)+'</span>':'')+'</span><span class="tag '+(i.kitchen==='sent'?'paid':'')+'">'+(i.kitchen==='sent'?'Отправлено':'Не отправлено')+'</span></div>').join('');
  return heading('КАССА / ДОСТАВКА','Сборка заказа','Оплата проходит вне Stol 5. Отметьте готовность после упаковки.')+deliveryQueue()+tables()+
  '<section class="split"><div class="panel"><div class="section-head"><p class="eyebrow">'+orderNo(t)+'</p><h2>'+placeName(t)+'</h2></div>'+ (rows||'<div class="empty">Добавьте блюда.</div>')+'</div>'+
- side('Доставка','ЯНДЕКС ЕДА','<div class="line"><span>Сумма по меню</span><b>'+money(sum(t.items))+'</b></div><div class="bottom"><p class="note-help">После нажатия «Готов» талон попадёт в архив кухни. В Яндекс Еда отметьте готовность отдельно.</p>'+btn('Готов','delivery-ready','','primary',busy||!complete)+'</div>')+'</section>';
+ side('Доставка','ЯНДЕКС ЕДА','<div class="line"><span>Сумма по меню</span><b>'+money(sum(t.items))+'</b></div><div class="bottom"><p class="note-help">После нажатия «Готов» талон попадёт в архив кухни. В Яндекс Еда отметьте готовность отдельно.</p>'+btn('Готов','delivery-ready','','primary',busy||!complete)+'</div>')+'</section><div class="cash-shift-footer">'+cashShiftAccess()+'</div>';
 }
 function cash(t){
  if(t.source==='yandex')return deliveryCash(t);
  const units=t.items.filter(i=>i.kitchen!=='draft'), paid=units.filter(i=>i.payment==='paid'), unpaid=units.filter(i=>i.payment!=='paid'), pending=t.sales.find(s=>s.status==='pending'&&s.method!=='transfer');
  const available=unpaid.filter(i=>i.payment==='unpaid');
  const chosen=available.filter(i=>selected.has(i.id)), seen={};
- const discountButton=btn('% Скидка','discount-open','choose','discount-entry');
  const editableDiscounts=available.filter(i=>i.discount),locked=t.sales.some(s=>s.status==='pending');
+ const discountButton=available.length?btn('% Скидка','discount-open','choose','discount-entry',locked||busy):'';
+ const drafts=t.items.filter(i=>i.kitchen==='draft').length;
  const editDiscount=editableDiscounts.length?'<div class="applied-discount"><span><b>Скидка применена</b><small>'+editableDiscounts.length+' поз. · − '+money(savedSum(editableDiscounts))+'</small></span>'+btn('Изменить / снять','discount-open','edit','discount-entry',locked||busy)+'</div>':'';
 
- const tools=units.length?'<div class="select-toolbar">'+btn('Выбрать всё','select-all','','small',!!pending||chosen.length===available.length)+btn('Снять выбор','select-none','','small',!chosen.length||!!pending)+'<small>Выбрано: '+chosen.length+' / '+available.length+'</small></div>':'';
+ const tools=available.length?'<div class="select-toolbar">'+btn('Выбрать всё','select-all','','small',!!pending||chosen.length===available.length)+btn('Снять выбор','select-none','','small',!chosen.length||!!pending)+'<small>Выбрано: '+chosen.length+' / '+available.length+'</small></div>':'';
  const dock=mobileCashTab==='items'&&(chosen.length||pending)?'<div class="mobile-dock"><span><small>'+(pending?'Ожидает ответа':'Выбрано: '+chosen.length)+'</small><b>'+money(pending?.amount??sum(chosen))+'</b></span>'+btn('К оплате','jump','','primary')+'</div>':'';
 
  const numbered=units.map(i=>({i,num:seen[i.dish]=(seen[i.dish]||0)+1}));
@@ -437,33 +448,32 @@ function cash(t){
    return '<label class="line choice '+(i.payment==='paid'?'settled':'')+'"><input type="checkbox" data-unit="'+i.id+'" '+(selected.has(i.id)?'checked':'')+' '+(disabled?'disabled':'')+'><span><strong>'+esc(i.name)+'</strong>'+viLine(i.name,i.nameVi)+'<small>Порция №'+num+' · '+serviceName(i.service)+'</small>'+(i.note?'<span class="note-preview">'+esc(i.note)+'</span>':'')+'</span>'+priceMarkup(i)+(i.payment!=='unpaid'?tag(i.payment):'')+'</label>';
  };
  const rows=numbered.filter(x=>x.i.payment!=='paid').map(cashRow).join('')+(paid.length?'<details id="cash-paid" data-keep-open class="paid-details"><summary>Оплаченные позиции · '+paid.length+'</summary>'+numbered.filter(x=>x.i.payment==='paid').map(cashRow).join('')+'</details>':'');
- const panel=pending?'<div class="terminal"><small>СИМУЛЯТОР ТЕРМИНАЛА</small><strong>'+money(pending.amount)+'</strong><p>'+methodName(pending.method)+' · ожидает ответа</p>'+(pending.method==='transfer'?'<p>Перевод ожидает сверки владельцем. Повторно не принимайте оплату.</p>':btn('Подтвердить (демо)','paid',pending.id,'primary',busy)+btn('Отклонить (демо)','declined',pending.id,'secondary',busy))+'</div>':'<div class="bottom">'+discountSummary(chosen)+'<div class="total"><span>Выбрано к оплате</span><strong>'+money(sum(chosen))+'</strong></div><div class="pay-buttons cash-methods">'+btn('Наличными','cash-open','','primary',busy||!chosen.length)+btn('Картой','card','','secondary',busy||!chosen.length||!sum(chosen))+btn('СБП / QR','sbp','','secondary',busy||!chosen.length||!sum(chosen))+btn('Перевод','transfer-open','','secondary',busy||!chosen.length||!sum(chosen))+'</div></div>';
+ const panel=pending?'<div class="terminal"><small>СИМУЛЯТОР ТЕРМИНАЛА</small><strong>'+money(pending.amount)+'</strong><p>'+methodName(pending.method)+' · ожидает ответа</p>'+(pending.method==='transfer'?'<p>Перевод ожидает сверки владельцем. Повторно не принимайте оплату.</p>':btn('Подтвердить (демо)','paid',pending.id,'primary',busy)+btn('Отклонить (демо)','declined',pending.id,'secondary',busy))+'</div>':'<div class="bottom cash-payment-area">'+discountSummary(chosen)+'<div class="total cash-selected-total"><span>Выбрано к оплате<small>'+chosen.length+' поз.</small></span><strong>'+money(sum(chosen))+'</strong></div>'+(!chosen.length?'<p class="cash-selection-help">Выберите позиции для оплаты.</p>':'')+'<div class="pay-buttons cash-methods">'+btn('Наличными','cash-open','','primary',busy||!chosen.length)+btn('Картой','card','','secondary',busy||!chosen.length||!sum(chosen))+btn('СБП / QR','sbp','','secondary',busy||!chosen.length||!sum(chosen))+btn('Перевод','transfer-open','','secondary',busy||!chosen.length||!sum(chosen))+'</div></div>';
  const transfers=t.sales.filter(s=>s.status==='pending'&&s.method==='transfer');
  const transferNotice=transfers.length?'<div class="source-banner">Переводы на сверке: '+money(transfers.reduce((n,x)=>n+x.amount,0))+' · позиции заблокированы до проверки владельцем</div>':'';
  const past=state.receipts.filter(s=>s.table===t.id).slice(0,6).map(s=>'<div class="line"><span><b>'+money(s.amount)+'</b><small>'+clock(s.at)+(s.actor?' · '+esc(s.actor.name):'')+'</small></span>'+btn('Показать чек','receipt',s.id,'small')+'</div>').join('');
  const mobileTabs='<div class="mobile-work-tabs" aria-label="Расчёт на телефоне">'+btn('Позиции · '+available.length,'cash-mobile-tab','items',mobileCashTab==='items'?'chosen':'')+btn('Расчёт','cash-mobile-tab','pay',mobileCashTab==='pay'?'chosen':'')+'</div>';
- return heading('03 / РАСЧЁТ ГОСТЕЙ','Касса','Выберите порции и способ оплаты. Демо.')+deliveryQueue()+tables()+mobileTabs+'<section class="split cash-layout mobile-cash-'+mobileCashTab+'"><div class="panel" id="cash-items-panel"><div class="section-head cash-list-head"><div><p class="eyebrow">ПОЗИЦИИ СТОЛА</p><h2>'+placeName(t)+'</h2></div>'+discountButton+'</div>'+editDiscount+tools+(rows||'<div class="empty">Отправьте блюда на кухню, чтобы они появились здесь.</div>')+'</div>'+side('Расчёт',placeName(t),'<div class="cash-discount-shortcut">'+discountButton+(editDiscount?btn('Изменить / снять','discount-open','edit','small',locked||busy):'')+'</div><div class="checkout-balance"><div><small>Оплачено</small><b>'+money(sum(paid))+'</b></div><div><small>Осталось</small><b>'+money(sum(unpaid))+'</b></div></div>'+transferNotice+panel+(past?'<details id="cash-receipts" data-keep-open class="cash-receipts"><summary>Последние демо-чеки</summary>'+past+'</details>':''))+'</section>'+dock;
+ const draftNotice=drafts?'<div class="cash-draft-notice"><span>'+drafts+' поз. не отправлено на кухню</span><button type="button" class="small" data-view="floor">К заказу ›</button></div>':'';
+ const emptyCash='<div class="empty cash-empty"><strong>Нет позиций к оплате</strong><small>'+(drafts?'Сначала отправьте блюда на кухню.':'Выберите стол с открытым заказом.')+'</small>'+(!drafts?'<button type="button" class="small" data-view="tables">Перейти в зал</button>':'')+'</div>';
+ return heading('','Касса','')+deliveryQueue()+tables()+draftNotice+transferNotice+mobileTabs+'<section class="split cash-layout mobile-cash-'+mobileCashTab+'"><div class="panel" id="cash-items-panel"><div class="section-head cash-list-head"><div><h2>Позиции к оплате</h2></div>'+discountButton+'</div>'+editDiscount+tools+(rows||emptyCash)+'</div>'+side('Расчёт',placeName(t),'<div class="cash-discount-shortcut">'+discountButton+(editDiscount?btn('Изменить / снять','discount-open','edit','small',locked||busy):'')+'</div><div class="checkout-balance"><div><small>Оплачено</small><b>'+money(sum(paid))+'</b></div><div><small>Осталось</small><b>'+money(sum(unpaid))+'</b></div></div>'+panel+(past?'<details id="cash-receipts" data-keep-open class="cash-receipts"><summary>Последние демо-чеки</summary>'+past+'</details>':''))+'</section><div class="cash-shift-footer">'+cashShiftAccess()+'</div>'+dock;
 }
 function authLayout(locked){
  document.body?.classList.toggle('auth-locked',locked);
- const badge=document.querySelector('#actor-badge'),logout=document.querySelector('#logout');
- if(badge){badge.hidden=locked;badge.textContent=locked?'':(actor().name||'')+' · '+({owner:'Владелец',manager:'Менеджер',cashier:'Кассир',waiter:'Официант'})[actor().role];}
- if(logout)logout.hidden=locked;
- const sw=document.querySelector('#workspace-switch');if(sw){sw.hidden=locked||!owner();sw.textContent=view==='admin'?'Касса':'Управление';}
+ const badge=document.querySelector('#actor-badge');
+ if(badge){badge.hidden=locked;badge.textContent=locked?'':displayRole();}
  document.body?.classList.toggle('admin-workspace',!locked&&view==='admin');
- const report=document.querySelector('[data-view="report"]');if(report)report.hidden=locked||!canShift();
 }
 function renderLogin(setup,demo=publicDemo){
  if(authScreen)return;
- fence();syncReady=false;resetJournalView();closeMutationDialogs();if(receipt?.open)receipt.close();
+ clearToast();fence();syncReady=false;resetJournalView();closeMutationDialogs();if(receipt?.open)receipt.close();
  authScreen=true;state=undefined;selected.clear();staff=[];staffLoaded=false;customSerial++;customPending=false;analyticsCustom=null;appliedDates=null;authLayout(true);
  const demoCards=demo?'<div class="demo-entry-cards">'+demoEntry('admin','Войти как администратор','Полное управление рестораном, меню, командой и отчётами')+demoEntry('kassa','Войти в кассу','Зал, заказы, кухня, оплаты и смены')+'</div>':'';
- root.innerHTML='<section class="auth-shell"><div class="auth-story"><div class="auth-brand"><span class="brand-mark">5</span><strong>стол<span>5.</span></strong></div><p class="eyebrow">RESTAURANT OPERATIONS</p><h1>Ресторан работает<br>как одно целое.</h1><p>Заказы, кухня и касса собраны в одном рабочем пространстве.</p><div class="auth-story-foot"><span class="auth-live-dot"></span><span>Локальная демо-среда</span><b>V11A · API 25</b></div></div><section class="auth-card"><div class="auth-card-mark">5</div><p class="eyebrow">'+(demo?'ПУБЛИЧНОЕ ДЕМО':setup?'Первичная настройка':'Вход в систему')+'</p><h2>'+(demo?'Выберите рабочее место':setup?'Создать аккаунт владельца':'Войти в рабочее место')+'</h2><p class="auth-intro">'+(demo?'Пароль не требуется. Выберите роль для просмотра демо.':setup?'Первый аккаунт получает роль владельца и управляет доступом команды.':'Используйте аккаунт, созданный владельцем ресторана.')+'</p>'+demoCards+(demo?'':'<form id="auth-form" data-mode="'+(setup?'setup':'login')+'">'+(setup?'<label>Имя владельца<input class="field" name="name" required maxlength="60" autocomplete="name" placeholder="Например, Туан"></label>':'')+'<label>Логин<input class="field" name="login" required minlength="3" maxlength="30" autocomplete="username" placeholder="Введите логин"></label><label>Пароль<input class="field" name="password" type="password" required '+(setup?'minlength="8" autocomplete="new-password"':'autocomplete="current-password"')+' maxlength="128" placeholder="Введите пароль"></label><p class="dialog-feedback" id="auth-error" role="status"></p><button class="primary auth-submit" type="submit">'+(setup?'Создать аккаунт владельца':'Войти в систему')+'</button></form><p class="auth-access-note">'+(setup?'Аккаунты сотрудников добавляются владельцем в разделе «Сотрудники».':'Нет доступа? Обратитесь к владельцу ресторана.')+'</p>')+'<div class="auth-security-note"><span aria-hidden="true">⌑</span><span>'+(demo?'Демо использует синтетические данные и роли без пароля.':'Доступ предоставляется владельцем. Общей регистрации сотрудников нет.')+'</span></div></section></section>';
+ root.innerHTML='<section class="auth-shell'+(demo?' demo-auth':'')+'"><div class="auth-story"><div class="auth-brand"><span class="brand-mark">5</span><strong>стол<span>5.</span></strong></div><p class="eyebrow">УПРАВЛЕНИЕ РЕСТОРАНОМ</p><h1>Ресторан работает<br>как одно целое.</h1><p>Заказы, кухня и касса собраны в одном рабочем пространстве.</p><div class="auth-story-foot"><span class="auth-live-dot"></span><span>Демо-среда</span><b>V11A · API 25</b></div></div><section class="auth-card"><div class="auth-card-mark">5</div><p class="eyebrow">'+(demo?'ПУБЛИЧНОЕ ДЕМО':setup?'Первичная настройка':'Вход в систему')+'</p><h2>'+(demo?'Выберите рабочее место':setup?'Создать аккаунт владельца':'Войти в рабочее место')+'</h2><p class="auth-intro">'+(demo?'Выберите роль. Пароль не нужен.':setup?'Первый аккаунт получает роль владельца и управляет доступом команды.':'Используйте аккаунт, созданный владельцем ресторана.')+'</p>'+demoCards+(demo?'':'<form id="auth-form" data-mode="'+(setup?'setup':'login')+'">'+(setup?'<label>Имя владельца<input class="field" name="name" required maxlength="60" autocomplete="name" placeholder="Например, Туан"></label>':'')+'<label>Логин<input class="field" name="login" required minlength="3" maxlength="30" autocomplete="username" placeholder="Введите логин"></label><label>Пароль<input class="field" name="password" type="password" required '+(setup?'minlength="8" autocomplete="new-password"':'autocomplete="current-password"')+' maxlength="128" placeholder="Введите пароль"></label><p class="dialog-feedback" id="auth-error" role="status"></p><button class="primary auth-submit" type="submit">'+(setup?'Создать аккаунт владельца':'Войти в систему')+'</button></form><p class="auth-access-note">'+(setup?'Аккаунты сотрудников добавляются владельцем в разделе «Сотрудники».':'Нет доступа? Обратитесь к владельцу ресторана.')+'</p>')+'<div class="auth-security-note"><span aria-hidden="true">⌑</span><span>'+(demo?'Учебные данные. Реальные платежи не выполняются.':'Доступ предоставляется владельцем. Общей регистрации сотрудников нет.')+'</span></div></section></section>';
 }
-function demoEntry(mode,title,copy){return `<button class="demo-entry" data-demo-mode="${mode}"><span class="demo-entry-icon">${mode==='admin'?'A':'R'}</span><span><strong>${title}</strong><small>${copy}</small></span><b>→</b></button>`}
+function demoEntry(mode,title,copy){return `<button type="button" class="demo-entry" data-demo-mode="${mode}"><span class="demo-entry-icon">${mode==='admin'?'А':'К'}</span><span><strong>${title}</strong><small>${copy}</small></span><b>→</b></button>`}
 async function publicDemoLogin(mode){
  if(authBusy||busy)return;authBusy=true;fence();syncReady=false;
- try{const r=await fetch('/api/demo-login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({mode}),signal:requestSignal()}),body=await r.json();if(!r.ok)throw Error(body.error||'Ошибка входа');publicDemo=true;authScreen=false;view=mode==='admin'?'admin':'floor';history.replaceState(null,'','#'+view);await refresh(true);}catch(e){flash(e.message);}finally{authBusy=false;}
+ try{const r=await fetch('/api/demo-login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({mode}),signal:requestSignal()}),body=await r.json();if(!r.ok)throw Error(body.error||'Ошибка входа');clearToast();publicDemo=true;authScreen=false;view=mode==='admin'?'admin':'tables';history.replaceState(null,'','#'+view);await refresh(true);}catch(e){flash(e.message);}finally{authBusy=false;}
 }
 async function authSubmit(form){
  if(authBusy||busy)return;authBusy=true;fence();syncReady=false;resetJournalView();
@@ -471,12 +481,12 @@ async function authSubmit(form){
   const data={login:form.elements.login.value,password:form.elements.password.value,name:form.elements.name?.value};
   const {r,body}=await journal.withSessionTransition(async()=>{const r=await fetch('/api/'+form.dataset.mode,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data),signal:requestSignal()});return {r,body:await r.json()};});
   if(!r.ok)throw Error(body.error||'Ошибка входа');
-  authScreen=false;staffLoaded=false;staff=[];state=undefined;view=body.user?.role==='owner'?'admin':'floor';adminTab='report';selected.clear();history.replaceState(null,'','#'+view);authBusy=false;await refresh(true);
+  clearToast();authScreen=false;staffLoaded=false;staff=[];state=undefined;view=body.user?.role==='owner'?'admin':'tables';adminTab='report';selected.clear();history.replaceState(null,'','#'+view);authBusy=false;await refresh(true);
  }catch(e){const error=document.querySelector('#auth-error');if(error)error.textContent=e.message;}finally{authBusy=false;}
 }
 async function logout(){
  if(busy||authBusy)return;authBusy=true;fence();syncReady=false;resetJournalView();
- try{const r=await journal.withSessionTransition(()=>fetch('/api/logout',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}',signal:requestSignal()}));if(!r.ok)throw Error();authScreen=false;staffLoaded=false;staff=[];selected.clear();analyticsPeriod='day';analyticsCustom=null;appliedDates=null;reportDates={start:'',end:''};shiftDate='';customSerial++;customPending=false;customError='';customAttempt='';history.replaceState(null,'','#');closeMutationDialogs();if(receipt?.open)receipt.close();state=undefined;authBusy=false;await refresh(true);}catch(e){flash(e instanceof JournalError?e.message:'Не удалось выйти');}finally{authBusy=false;void refresh(true);}
+ try{const r=await journal.withSessionTransition(()=>fetch('/api/logout',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}',signal:requestSignal()}));if(!r.ok)throw Error();clearToast();authScreen=false;staffLoaded=false;staff=[];selected.clear();analyticsPeriod='day';analyticsCustom=null;appliedDates=null;reportDates={start:'',end:''};shiftDate='';customSerial++;customPending=false;customError='';customAttempt='';history.replaceState(null,'','#');closeMutationDialogs();if(receipt?.open)receipt.close();state=undefined;authBusy=false;await refresh(true);}catch(e){flash(e instanceof JournalError?e.message:'Не удалось выйти');}finally{authBusy=false;void refresh(true);}
 }
 const shiftMethods=['cash','card','sbp','transfer'];
 function shiftTotals(s){
@@ -502,7 +512,7 @@ function shiftDialog(action){
  const s=activeShift();if(action!=='shift-open'&&!s)return;
  const title=({'shift-open':'Открыть смену','shift-expense':'Расход из кассы','shift-close':'Закрыть смену'})[action];
  const label=action==='shift-open'?'Наличные на начало, ₽':action==='shift-expense'?'Сумма расхода, ₽':'Фактически в кассе, ₽';
- adminDialog.innerHTML='<form id="shift-form" data-action="'+action+'" data-id="'+esc(s?.id||'')+'"><div class="dialog-head"><h2>'+title+'</h2>'+btn('Закрыть','admin-close','','small')+'</div>'+(action==='shift-close'?'<div class="total"><span>Расчётный остаток</span><strong>'+money(shiftTotals(s).expectedCash)+'</strong></div><p class="note-help">Внесите фактическую сумму. При расхождении укажите причину. Отчёт будет сохранён.</p>':'')+'<label>'+label+'<input name="amount" class="field" inputmode="decimal" required placeholder="0,00"></label>'+(action!=='shift-open'?'<label>'+(action==='shift-expense'?'Причина расхода':'Причина расхождения (если есть)')+'<input name="reason" class="field" maxlength="120" '+(action==='shift-expense'?'required':'')+'></label>':'')+'<p class="dialog-feedback" id="admin-error" role="status"></p><button class="primary" type="submit">'+title+'</button></form>';
+ adminDialog.innerHTML='<form id="shift-form" data-action="'+action+'" data-id="'+esc(s?.id||'')+'"><div class="dialog-head"><h2 id="admin-title">'+title+'</h2>'+btn('Закрыть','admin-close','','small')+'</div>'+(action==='shift-close'?'<div class="total"><span>Расчётный остаток</span><strong>'+money(shiftTotals(s).expectedCash)+'</strong></div><p class="note-help">Внесите фактическую сумму. При расхождении укажите причину. Отчёт будет сохранён.</p>':'')+'<label>'+label+'<input name="amount" class="field" inputmode="decimal" required placeholder="0,00"></label>'+(action!=='shift-open'?'<label>'+(action==='shift-expense'?'Причина расхода':'Причина расхождения (если есть)')+'<input name="reason" class="field" maxlength="120" '+(action==='shift-expense'?'required':'')+'></label>':'')+'<p class="dialog-feedback" id="admin-error" role="status"></p><button class="primary" type="submit">'+title+'</button></form>';
  openDialog(adminDialog);
 }
 let discountContext;
@@ -532,7 +542,7 @@ function discountDialog(scope='choose'){
  const canSelect=eligible.length>0&&!locked,discounted=eligible.filter(i=>i.discount);
  const editing=scope==='edit';if(editing)scope='selected';
  if(scope==='choose'||scope==='all'&&!canWhole||scope==='selected'&&!canSelect){
-   adminDialog.innerHTML='<div class="dialog-head"><h2>Скидка</h2>'+btn('Закрыть','admin-close','','small')+'</div><p class="note-help">'+placeName(t)+' · '+orderNo(t)+'</p><div class="discount-scope">'+(discounted.length?btn('<b>Изменить или снять скидку</b><small>'+discounted.length+' поз. · − '+money(savedSum(discounted))+'</small>','discount-open','edit','discount-entry',!canSelect):'')+btn('<b>На весь заказ</b><small>Все позиции одним процентом</small>','discount-open','all','secondary',!canWhole)+btn('<b>На отдельные блюда</b><small>Выберите нужные порции</small>','discount-open','selected','secondary',!canSelect)+'</div>'+(!canSelect?'<p class="note-help">'+(locked?'Сначала завершите ожидающую оплату. Оплаченные позиции не изменяются.':t.items.some(i=>i.payment==='paid')?'Оплаченные позиции не изменяются.':'Отправьте блюда на кухню, чтобы применить скидку.')+'</p>':!canWhole?'<p class="note-help">Скидка на весь заказ доступна после отправки всех блюд и до первой оплаты. Можно изменить неоплаченные порции.</p>':'');
+   adminDialog.innerHTML='<div class="dialog-head"><h2 id="admin-title">Скидка</h2>'+btn('Закрыть','admin-close','','small')+'</div><p class="note-help">'+placeName(t)+' · '+orderNo(t)+'</p><div class="discount-scope">'+(discounted.length?btn('<b>Изменить или снять скидку</b><small>'+discounted.length+' поз. · − '+money(savedSum(discounted))+'</small>','discount-open','edit','discount-entry',!canSelect):'')+btn('<b>На весь заказ</b><small>Все позиции одним процентом</small>','discount-open','all','secondary',!canWhole)+btn('<b>На отдельные блюда</b><small>Выберите нужные порции</small>','discount-open','selected','secondary',!canSelect)+'</div>'+(!canSelect?'<p class="note-help">'+(locked?'Сначала завершите ожидающую оплату. Оплаченные позиции не изменяются.':t.items.some(i=>i.payment==='paid')?'Оплаченные позиции не изменяются.':'Отправьте блюда на кухню, чтобы применить скидку.')+'</p>':!canWhole?'<p class="note-help">Скидка на весь заказ доступна после отправки всех блюд и до первой оплаты. Можно изменить неоплаченные порции.</p>':'');
    openDialog(adminDialog);return;
  }
  const items=scope==='all'?eligible:editing?discounted:eligible.filter(i=>selected.has(i.id));
@@ -544,21 +554,21 @@ function discountDialog(scope='choose'){
  discountContext={table:t.id,orderId:t.orderId,expectedVersion:state.version,scope,ids:items.map(i=>i.id),base:originalSum(items),eligible:eligible.map(i=>({...i,discount:i.discount?{...i.discount}:undefined}))};
  const checked=new Set(items.map(i=>i.id)),seen={};
  const picker=scope==='selected'?'<div class="bulk-toolbar">'+btn('Выбрать всё','discount-select','all','small')+btn('Снять выбор','discount-select','none','small')+'</div><div class="operation-items compact-pick">'+eligible.map(i=>'<label class="line choice"><input type="checkbox" name="discountUnit" value="'+esc(i.id)+'" '+(checked.has(i.id)?'checked':'')+'><span><b>'+esc(i.name)+'</b>'+viLine(i.name,i.nameVi)+'<small>Порция №'+(seen[i.name]=(seen[i.name]||0)+1)+' · '+serviceName(i.service)+'</small></span>'+priceMarkup(i)+'</label>').join('')+'</div>':'';
- adminDialog.innerHTML='<form id="discount-form"><div class="dialog-head"><h2>'+(editing?'Изменить скидку':scope==='all'?'Скидка на весь заказ':'Скидка на отдельные блюда')+'</h2>'+btn('Назад','discount-open','choose','small')+btn('Закрыть','admin-close','','small')+'</div><p class="note-help">'+placeName(t)+' · <span id="discount-count">'+items.length+' поз. · '+money(discountContext.base)+'</span></p>'+picker+'<div class="line discount-current"><span>Текущая сумма</span><b id="discount-current">'+money(sum(items))+'</b></div><div class="discount-presets">'+presets.map(([k,v])=>btn(esc(discountLabels[k])+' · '+v+'%','discount-preset',k,'small')).join('')+'</div><input name="preset" type="hidden" value="custom"><label>Новый размер скидки, %<input class="field" id="discount-percent" name="percent" type="number" step="1" inputmode="numeric" min="0" max="100" required placeholder="0–100" value="'+existing+'"></label><label>Причина<input class="field" id="discount-reason" name="reason" maxlength="120" required value="'+esc(priorReason)+'" placeholder="Например, скидка сотруднику"></label><p class="note-help">Новый процент заменяет предыдущий. Скидка рассчитывается от исходной цены.</p><div class="discount-preview"><div><small>Новая скидка</small><strong id="discount-saving"></strong></div><div><small>Новая сумма к оплате</small><strong id="discount-net"></strong></div></div><p id="admin-error" class="dialog-feedback" role="status"></p><div class="discount-editor-actions"><button type="button" class="secondary discount-remove" id="discount-remove" data-action="discount-preset" data-id="remove">Снять скидку</button><button class="primary" type="submit">Сохранить скидку</button></div></form>';
+ adminDialog.innerHTML='<form id="discount-form"><div class="dialog-head"><h2 id="admin-title">'+(editing?'Изменить скидку':scope==='all'?'Скидка на весь заказ':'Скидка на отдельные блюда')+'</h2>'+btn('Назад','discount-open','choose','small')+btn('Закрыть','admin-close','','small')+'</div><p class="note-help">'+placeName(t)+' · <span id="discount-count">'+items.length+' поз. · '+money(discountContext.base)+'</span></p>'+picker+'<div class="line discount-current"><span>Текущая сумма</span><b id="discount-current">'+money(sum(items))+'</b></div><div class="discount-presets">'+presets.map(([k,v])=>btn(esc(discountLabels[k])+' · '+v+'%','discount-preset',k,'small')).join('')+'</div><input name="preset" type="hidden" value="custom"><label>Новый размер скидки, %<input class="field" id="discount-percent" name="percent" type="number" step="1" inputmode="numeric" min="0" max="100" required placeholder="0–100" value="'+existing+'"></label><label>Причина<input class="field" id="discount-reason" name="reason" maxlength="120" required value="'+esc(priorReason)+'" placeholder="Например, скидка сотруднику"></label><p class="note-help">Новый процент заменяет предыдущий. Скидка рассчитывается от исходной цены.</p><div class="discount-preview"><div><small>Новая скидка</small><strong id="discount-saving"></strong></div><div><small>Новая сумма к оплате</small><strong id="discount-net"></strong></div></div><p id="admin-error" class="dialog-feedback" role="status"></p><div class="discount-editor-actions"><button type="button" class="secondary discount-remove" id="discount-remove" data-action="discount-preset" data-id="remove">Снять скидку</button><button class="primary" type="submit">Сохранить скидку</button></div></form>';
  openDialog(adminDialog);updateDiscount(adminDialog.querySelector('#discount-form'));
 }
 function discountSettings(){
  if(!owner())return;
- adminDialog.innerHTML='<form id="discount-settings-form"><div class="dialog-head"><h2>Настройка скидок</h2>'+btn('Закрыть','admin-close','','small')+'</div><p class="note-help">Быстрые скидки для кассира. 0% скрывает кнопку на кассе. Изменения не затронут старые позиции и чеки.</p>'+Object.entries(discountLabels).map(([k,label])=>'<label class="discount-setting-row">'+esc(label)+'<input class="field" name="'+k+'" type="number" step="1" min="0" max="100" inputmode="numeric" required value="'+(state.discountPresets?.[k]??0)+'"></label>').join('')+'<p class="dialog-feedback" id="admin-error" role="status"></p><button class="primary" type="submit">Сохранить</button></form>';
+ adminDialog.innerHTML='<form id="discount-settings-form"><div class="dialog-head"><h2 id="admin-title">Настройка скидок</h2>'+btn('Закрыть','admin-close','','small')+'</div><p class="note-help">Быстрые скидки для кассира. 0% скрывает кнопку на кассе. Изменения не затронут старые позиции и чеки.</p>'+Object.entries(discountLabels).map(([k,label])=>'<label class="discount-setting-row">'+esc(label)+'<input class="field" name="'+k+'" type="number" step="1" min="0" max="100" inputmode="numeric" required value="'+(state.discountPresets?.[k]??0)+'"></label>').join('')+'<p class="dialog-feedback" id="admin-error" role="status"></p><button class="primary" type="submit">Сохранить</button></form>';
  openDialog(adminDialog);
 }
 function transferDialog(){
  const t=state.tables.find(t=>t.id===table),items=t?.items.filter(i=>selected.has(i.id)&&i.payment==='unpaid'&&i.kitchen==='sent');if(!items?.length)return;
- adminDialog.innerHTML='<form id="transfer-form" data-table="'+t.id+'" data-amount="'+sum(items)+'" data-ids="'+esc(JSON.stringify(items.map(i=>i.id)))+'"><div class="dialog-head"><h2>Банковский перевод</h2>'+btn('Закрыть','admin-close','','small')+'</div><div class="total"><span>К сверке</span><strong>'+money(sum(items))+'</strong></div><p class="note-help">Это запись о переводе, а не подтверждение банка. Владелец проверит поступление.</p><label>Номер операции или комментарий (необязательно)<input class="field" name="ref" maxlength="120"></label><p class="dialog-feedback" id="admin-error" role="status"></p><button class="primary" type="submit">Записать перевод</button></form>';openDialog(adminDialog);
+ adminDialog.innerHTML='<form id="transfer-form" data-table="'+t.id+'" data-amount="'+sum(items)+'" data-ids="'+esc(JSON.stringify(items.map(i=>i.id)))+'"><div class="dialog-head"><h2 id="admin-title">Банковский перевод</h2>'+btn('Закрыть','admin-close','','small')+'</div><div class="total"><span>К сверке</span><strong>'+money(sum(items))+'</strong></div><p class="note-help">Это запись о переводе, а не подтверждение банка. Владелец проверит поступление.</p><label>Номер операции или комментарий (необязательно)<input class="field" name="ref" maxlength="120"></label><p class="dialog-feedback" id="admin-error" role="status"></p><button class="primary" type="submit">Записать перевод</button></form>';openDialog(adminDialog);
 }
 function transferReview(tab,id,status){
  const x=state.tables.find(t=>t.id===tab)?.sales.find(x=>x.id===id&&x.status==='pending'&&x.method==='transfer');if(!x)return;
- adminDialog.innerHTML='<div class="dialog-head"><h2>Сверка перевода</h2>'+btn('Закрыть','admin-close','','small')+'</div><p>Проверьте выписку банка: '+money(x.amount)+' · '+tableName(tab)+'</p><p class="note-help">'+(status==='paid'?'Подтвердите только фактически полученный перевод.':'Позиции снова станут доступны к оплате.')+'</p><p class="dialog-feedback" id="admin-error"></p><button class="primary" data-action="transfer-review-submit" data-table="'+tab+'" data-sale="'+esc(id)+'" data-status="'+status+'">'+(status==='paid'?'Подтвердить получение':'Перевод не получен')+'</button>';openDialog(adminDialog);
+ adminDialog.innerHTML='<div class="dialog-head"><h2 id="admin-title">Сверка перевода</h2>'+btn('Закрыть','admin-close','','small')+'</div><p>Проверьте выписку банка: '+money(x.amount)+' · '+tableName(tab)+'</p><p class="note-help">'+(status==='paid'?'Подтвердите только фактически полученный перевод.':'Позиции снова станут доступны к оплате.')+'</p><p class="dialog-feedback" id="admin-error"></p><button class="primary" data-action="transfer-review-submit" data-table="'+tab+'" data-sale="'+esc(id)+'" data-status="'+status+'">'+(status==='paid'?'Подтвердить получение':'Перевод не получен')+'</button>';openDialog(adminDialog);
 }
 function printShift(id){
  const s=state.shifts.find(s=>s.id===id&&s.closedAt);if(!s)return;const t=s.summary;
@@ -589,22 +599,23 @@ function reportDateForm(){
 function analyticsPage(){
  const data=analyticsPeriod==='custom'?analyticsCustom:state.analytics?.periods?.[analyticsPeriod];
  const periodNav='<div class="analytics-period">'+[['day','Сегодня'],['week','7 дней'],['month','Месяц']].map(([id,label])=>btn(label,'analytics-period',id,analyticsPeriod===id?'chosen':'')).join('')+'</div>';
- const dateForm=reportDateForm(),feedback=(analyticsPeriod==='custom'&&customError?'<p class="dialog-feedback" role="status">'+esc(customError)+'</p>':'')+(analyticsPeriod==='custom'&&customPending?'<p class="note-help" role="status">Обновляем отчёт…</p>':'');
- if(!data)return '<div class="report-head-actions">'+periodNav+btn('Настройка скидок','discount-settings-open','','small')+'</div>'+dateForm+feedback+'<section class="panel empty">'+(analyticsPeriod==='custom'?(customPending?'Загрузка отчёта…':'Выберите даты и нажмите «Показать».'):'Нет данных для отчёта.')+'</section>';
+ const dateForm='<details class="panel report-custom-period" id="report-custom-period" data-keep-open><summary>Свой период</summary>'+reportDateForm()+'</details>',feedback=(analyticsPeriod==='custom'&&customError?'<p class="dialog-feedback" role="status">'+esc(customError)+'</p>':'')+(analyticsPeriod==='custom'&&customPending?'<p class="note-help" role="status">Обновляем отчёт…</p>':'');
+ if(!data)return heading('','Выручка и расходы','')+'<div class="report-head-actions">'+periodNav+'</div>'+dateForm+feedback+'<section class="panel empty">'+(analyticsPeriod==='custom'?(customPending?'Загрузка отчёта…':'Выберите даты и нажмите «Показать».'):'Нет данных для отчёта.')+'</section>';
  const {current:c,previous:p}=data;
  const short=d=>d.slice(8,10)+'.'+d.slice(5,7);
  const full=d=>short(d)+'.'+d.slice(0,4);
  const range=x=>x.start===x.end?full(x.start):full(x.start)+' – '+full(x.end);
  const delta=(a,b,financial=true)=>{const diff=a-b;const pct=b>0?(diff/b*100):null;return '<span class="delta '+(diff>0?'up':diff<0?'down':'flat')+'">'+(diff>0?'+':diff<0?'−':'')+(financial?money(Math.abs(diff)):Math.abs(diff))+(pct===null?(diff?' · нет базы':''):' · '+(pct>0?'+':'')+pct.toLocaleString('ru-RU',{maximumFractionDigits:1})+'%')+'</span>';};
- const card=(label,key,financial=true)=>'<div class="metric-card '+(key==='net'?'metric-primary':'')+'"><small>'+label+'</small><strong>'+(financial?money(c[key]):c[key])+'</strong>'+delta(c[key],p[key],financial)+'<span class="metric-prev">Было: '+(financial?money(p[key]):p[key])+'</span></div>';
+ const card=(label,key,financial=true)=>'<div class="metric-card '+(key==='net'?'metric-primary':'')+'"><small>'+label+'</small><strong>'+(financial?money(c[key]):c[key])+'</strong>'+(c[key]===p[key]?'<span class="delta flat">Без изменений</span>':delta(c[key],p[key],financial)+'<span class="metric-prev">Было: '+(financial?money(p[key]):p[key])+'</span>')+'</div>';
  const dayBars=c.timeline;const max=Math.max(1,...dayBars.map(x=>Math.max(x.gross,x.refunds,x.expenses)));
- const trend='<section class="panel analytics-panel"><div class="section-head"><h2>Динамика за период</h2><small>Оплаты · возвраты · расходы</small></div><div class="chart-scroll"><div class="analytics-chart" style="--days:'+dayBars.length+'">'+dayBars.map(x=>'<div class="chart-day" title="'+esc(short(x.date)+' · Оплаты '+money(x.gross)+' · Возвраты '+money(x.refunds)+' · Расходы '+money(x.expenses))+'"><div class="chart-bars"><i class="bar-sale" style="height:'+Math.max(x.gross?2:0,x.gross/max*100)+'%"></i><i class="bar-return" style="height:'+Math.max(x.refunds?2:0,x.refunds/max*100)+'%"></i><i class="bar-expense" style="height:'+Math.max(x.expenses?2:0,x.expenses/max*100)+'%"></i></div><small>'+short(x.date)+'</small></div>').join('')+'</div></div><div class="chart-key"><span>● Оплаты</span><span>● Возвраты</span><span>● Расходы</span></div><details class="history-ops"><summary>По дням · точные суммы</summary>'+dayBars.map(x=>'<div class="line"><span>'+short(x.date)+'<small>Возвраты '+money(x.refunds)+' · расходы '+money(x.expenses)+'</small></span><b>'+money(x.net)+'</b></div>').join('')+'</details></section>';
+ const bar=(value,key,x)=>{const h=Math.max(0,Math.min(100,value/max*100));return '<rect class="'+key+'" x="'+x+'" y="'+(100-h)+'" width="20" height="'+h+'" />';};
+ const trend='<section class="panel analytics-panel"><div class="section-head"><h2>Динамика за период</h2><small>Оплаты · возвраты · расходы</small></div>'+(dayBars.every(x=>!x.gross&&!x.refunds&&!x.expenses)?'<p class="chart-empty">Нет операций за период</p>':'')+'<div class="chart-scroll" id="report-chart-scroll"><div class="analytics-chart">'+dayBars.map(x=>'<div class="chart-day" title="'+esc(short(x.date)+' · Оплаты '+money(x.gross)+' · Возвраты '+money(x.refunds)+' · Расходы '+money(x.expenses))+'"><div class="chart-bars"><svg viewBox="0 0 72 100" preserveAspectRatio="none" aria-hidden="true">'+bar(x.gross,'bar-sale',3)+bar(x.refunds,'bar-return',26)+bar(x.expenses,'bar-expense',49)+'</svg></div><small>'+short(x.date)+'</small></div>').join('')+'</div></div><div class="chart-key"><span>● Оплаты</span><span>● Возвраты</span><span>● Расходы</span></div><details class="history-ops"><summary>По дням · точные суммы</summary>'+dayBars.map(x=>'<div class="line"><span>'+short(x.date)+'<small>Оплаты '+money(x.gross)+' · возвраты '+money(x.refunds)+' · расходы '+money(x.expenses)+'</small></span><b>'+money(x.net)+'</b></div>').join('')+'</details></section>';
  const ranking=(title,rows,note)=>'<section class="panel analytics-panel"><div class="section-head"><h2>'+title+'</h2><small>'+note+'</small></div>'+(rows.length?rows.map((d,i)=>'<div class="dish-rank"><span class="rank-num">'+(i+1)+'</span><span><b>'+esc(d.name)+'</b>'+viLine(d.name,d.nameVi)+(d.refundQty?'<small>Возвраты: '+d.refundQty+'</small>':'')+'</span><span><b>'+d.sold+' шт.</b><small>'+money(d.gross)+'</small></span></div>').join(''):'<p class="empty">Нет продаж за период</p>')+'</section>';
  const summary=[...(analyticsPeriod==='custom'?[['custom','Выбранный период']]:[]),['day','Сегодня / вчера'],['week','Последние 7 дней'],['month','Месяц к месяцу']].map(([key,label])=>{const x=key==='custom'?data:state.analytics.periods[key];return '<div class="period-summary"><span><b>'+label+'</b><small>'+range(x.current)+' / '+range(x.previous)+'</small></span><span><b>'+money(x.current.net)+'</b>'+delta(x.current.net,x.previous.net)+'</span></div>';}).join('');
- return '<div class="analytics-intro"><div><p class="eyebrow">АНАЛИТИКА РЕСТОРАНА · МСК</p><h2>Выручка и расходы</h2><small>'+range(c)+' · сравнение с '+range(p)+'</small></div><div class="report-head-actions">'+periodNav+btn('Настройка скидок','discount-settings-open','','small')+'</div>'+'</div>'+dateForm+feedback+'<p class="note-help">Сегодня и текущий период ещё не завершены. Сравнение по календарным датам. Яндекс и неподтверждённые переводы исключены.</p>'+
+ return '<div class="analytics-intro"><div><h2>Выручка и расходы</h2><small>'+range(c)+' · сравнение с '+range(p)+'</small></div><div class="report-head-actions">'+periodNav+'</div>'+'</div>'+dateForm+feedback+'<p class="report-scope">МСК · Без Яндекс Еда и неподтверждённых переводов. Текущий день может быть неполным.</p>'+
  '<div class="metrics-grid focus-metrics">'+card('Чистая выручка','net')+card('Чеки','receipts',false)+card('Расходы из кассы','expenses')+card('Возвраты','refunds')+'</div>'+trend+'<details class="panel report-extra" id="report-metrics-more" data-keep-open><summary>Другие показатели</summary><div class="metrics-grid secondary-metrics">'+card('Оплаты','gross')+card('Предоставлено скидок','discounts')+card('Средний чек','averageReceipt')+card('Продано порций','sold',false)+card('После учтённых расходов','afterExpenses')+'</div><p class="note-help">Последний показатель не является прибылью: закупки, зарплаты, аренда и прочие расходы могут быть не учтены.</p></details>'+
  '<div class="analytics-columns"><section class="panel analytics-panel"><div class="section-head"><h2>Сравнение периодов</h2></div>'+summary+'</section><section class="panel analytics-panel"><div class="section-head"><h2>Выручка по способам</h2><small>До вычета возвратов</small></div>'+shiftMethods.map(m=>'<div class="line"><span>'+methodName(m)+'</span><b>'+money(c.payments[m])+'</b></div>').join('')+'</section></div>'+
- ranking('Хиты продаж',c.top,'По числу оплаченных порций')+'<details class="panel report-extra" id="report-slow-dishes" data-keep-open><summary>Редкие продажи и блюда без продаж</summary>'+ranking('Продаются реже',c.low,'Только блюда с продажами')+'<section class="panel analytics-panel"><div class="section-head"><h2>Без продаж · '+c.zeroCount+'</h2><small>Доступные блюда, 0 оплаченных порций</small></div>'+(c.zero.length?'<div class="zero-dishes">'+c.zero.map(d=>'<span>'+esc(d.name)+viLine(d.name,d.nameVi)+'</span>').join('')+'</div>':'<p class="empty">Нет таких блюд</p>')+(c.zeroCount>c.zero.length?'<p class="note-help">Показано '+c.zero.length+' из '+c.zeroCount+'</p>':'')+'</section></details>';
+ ranking('Хиты продаж',c.top,'По числу оплаченных порций')+'<details class="panel report-extra" id="report-slow-dishes" data-keep-open><summary>Редкие продажи и блюда без продаж</summary>'+ranking('Продаются реже',c.low,'Только блюда с продажами')+'<section class="panel analytics-panel"><div class="section-head"><h2>Без продаж · '+c.zeroCount+'</h2><small>Доступные блюда, 0 оплаченных порций</small></div>'+(c.zero.length?'<div class="zero-dishes">'+c.zero.map(d=>'<span>'+esc(d.name)+viLine(d.name,d.nameVi)+'</span>').join('')+'</div>':'<p class="empty">Нет таких блюд</p>')+(c.zeroCount>c.zero.length?'<p class="note-help">Показано '+c.zero.length+' из '+c.zeroCount+'</p>':'')+'</section></details><div class="report-settings">'+btn('Настройка скидок','discount-settings-open','','small')+'</div>';
 }
 // Attendance uses local Moscow wall-clock inputs, separate from cash shift balances.
 const moscowParts=at=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Moscow',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(at).replace(' ','T');
@@ -614,12 +625,36 @@ const monthLabel=month=>new Intl.DateTimeFormat('ru-RU',{year:'numeric',month:'l
 const monthAdd=(month,n)=>{const d=new Date(month+'-01T00:00:00Z');d.setUTCMonth(d.getUTCMonth()+n);return d.toISOString().slice(0,7);};
 const hrs=ms=> (ms/3600000).toLocaleString('ru-RU',{maximumFractionDigits:2})+' ч';
 let attendanceMonth=moscowDate(Date.now()).slice(0,7);
+const demoStaffView=()=>actor().id==='public-demo-admin';
+function staffRoleText(role){
+ if(demoStaffView()&&role==='owner')return 'Администратор';
+ if(demoStaffView()&&role==='cashier')return 'Касса';
+ return roleLabel[role]||role;
+}
 const roleLabel=({owner:'Владелец',manager:'Менеджер',cashier:'Кассир',waiter:'Официант'});
 const myActiveWork=()=>state.attendance?.find(r=>r.personId===actor().id&&r.kind==='actual'&&r.endAt==null);
-function staffWorkBar(){
- if(!state.actor||view==='admin')return '';
- const a=myActiveWork(),shiftAction=canShift()&&view!=='report'&&!activeShift();
- return '<div class="workbar compact-workbar"><div class="work-item"><span class="work-identity"><i class="'+(a?'on':'')+'"></i><span><b>Моя смена · '+esc(actor().name)+'</b><small>'+(a?'С '+dateTime(a.startAt):'Не начата')+'</small></span></span>'+btn(a?'Завершить':'Начать','attendance-self',a?.id||'','small')+'</div>'+(shiftAction?'<div class="work-item cash-work-item"><span class="work-identity"><i></i><span><b>Касса закрыта</b><small>Укажите размен</small></span></span>'+btn('Открыть смену','shift-open','','small')+'</div>':'')+'</div>';
+function personalShift(){
+ if(!state.actor)return '';
+ const a=myActiveWork();
+ return '<section class="more-shift panel"><div class="more-shift-info"><span class="shift-dot '+(a?'on':'')+'"></span><div><h2>Моя смена</h2><small>'+(a?'С '+dateTime(a.startAt):'Не начата')+'</small></div></div>'+btn(a?'Завершить':'Начать','attendance-self',a?.id||'','small')+'</section>';
+}
+const workspaceIcons={
+ history:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l4 2"/>',
+ report:'<path d="M4 19h16M6 16v-5m6 5V5m6 11V8"/>',
+ shift:'<rect x="3" y="5" width="18" height="14" rx="3"/><path d="M3 10h18m-14 5h4"/>',
+ settings:'<circle cx="12" cy="12" r="3"/><path d="M12 3v3m0 12v3M3 12h3m12 0h3M5.6 5.6l2 2m8.8 8.8 2 2m0-12.8-2 2m-8.8 8.8-2 2"/>',
+ logout:'<path d="M10 4H5v16h5m5-13 5 5-5 5m5-5H9"/>'
+};
+function workspaceRow(label,icon,target,action=''){
+ return '<button type="button" class="more-row" '+(action?'data-action="'+action+'" data-id="'+target+'"':'data-view="'+target+'"')+'><span class="more-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">'+workspaceIcons[icon]+'</svg></span><strong>'+label+'</strong><span class="more-chevron" aria-hidden="true">›</span></button>';
+}
+function morePage(){
+ return '<div class="more-page">'+heading('','Ещё','')+'<section class="panel more-account"><span class="staff-avatar">'+esc((actor().name||'?').slice(0,1).toUpperCase())+'</span><div><strong>'+esc(actor().name||'')+'</strong><small>'+esc(displayRole())+'</small></div></section>'+personalShift()+'<section class="panel more-list">'+workspaceRow('История заказов','history','history')+(canShift()?workspaceRow('Кассовая смена','shift','report'):'')+(owner()?workspaceRow('Отчёты','report','report','admin-open')+workspaceRow('Управление','settings','menu','admin-open'):'')+'</section><section class="panel more-list">'+workspaceRow('Выйти','logout','','logout')+'</section><p class="more-demo">Демо · Без реальных платежей</p></div>';
+}
+function cashShiftAccess(){
+ if(!canShift())return '';
+ const a=activeShift();
+ return '<div class="cash-shift-access"><span class="shift-dot '+(a?'on':'')+'"></span><div><b>'+(a?'Касса открыта':'Касса закрыта')+'</b><small>'+(a?'Смена № '+a.number:'')+'</small></div><button type="button" class="small" data-view="report">Кассовая смена ›</button>'+(!a?btn('Открыть','shift-open','','small'):'')+'</div>';
 }
 function attendancePage(){
  const records=state.attendance||[],today=moscowDate(Date.now()),todayStart=inputTime(today+'T00:00'),todayEnd=todayStart+86400000;
@@ -642,25 +677,30 @@ function attendanceEditor(kind,id=''){
  const r=state.attendance?.find(x=>x.id===id); if(r)kind=r.kind;
  const date=moscowDate(Date.now()),existingStart=r?moscowParts(r.startAt):date+'T09:00',existingEnd=r?.endAt!=null?moscowParts(r.endAt):r?moscowParts(Date.now()):kind==='plan'?date+'T21:00':moscowParts(Date.now());
  const eligible=staff.filter(u=>u.active&&u.role!=='owner');
- adminDialog.innerHTML='<form id="attendance-form" data-id="'+esc(id)+'" data-kind="'+kind+'"><div class="dialog-head"><h2>'+ (kind==='plan'?'Смена по графику':'Фактические часы')+'</h2>'+btn('Закрыть','admin-close','','small')+'</div>'+
- (r?'<p><b>'+esc(r.name)+'</b> · '+esc(r.job)+'</p>':'<label>Сотрудник / имя вручную<input class="field" name="name" maxlength="60" placeholder="Например, Линь"></label><label>Должность<input class="field" name="job" maxlength="40" placeholder="Повар, официант"></label>'+(eligible.length?'<details class="menu-extra"><summary>Или выбрать аккаунт сотрудника</summary><div class="staff-pick"><label><input type="radio" name="employee" value="" checked> Вручную</label>'+eligible.map(u=>'<label><input type="radio" name="employee" value="'+esc(u.id)+'"> '+esc(u.name)+' · '+esc(roleLabel[u.role]||u.role)+'</label>').join('')+'</div></details>':''))+
+ adminDialog.innerHTML='<form id="attendance-form" data-id="'+esc(id)+'" data-kind="'+kind+'"><div class="dialog-head"><h2 id="admin-title">'+ (kind==='plan'?'Смена по графику':'Фактические часы')+'</h2>'+btn('Закрыть','admin-close','','small')+'</div>'+
+ (r?'<p><b>'+esc(r.name)+'</b> · '+esc(r.job)+'</p>':'<label>Сотрудник / имя вручную<input class="field" name="name" maxlength="60" placeholder="Например, Линь"></label><label>Должность<input class="field" name="job" maxlength="40" placeholder="Повар, официант"></label>'+(eligible.length?'<details class="menu-extra"><summary>Или выбрать аккаунт сотрудника</summary><div class="staff-pick"><label><input type="radio" name="employee" value="" checked> Вручную</label>'+eligible.map(u=>'<label><input type="radio" name="employee" value="'+esc(u.id)+'"> '+esc(u.name)+' · '+esc(staffRoleText(u.role))+'</label>').join('')+'</div></details>':''))+
  '<div class="admin-fields"><label class="full">Начало · МСК<input class="field" type="datetime-local" name="start" required value="'+esc(existingStart)+'"></label><label class="full">Конец · МСК<input class="field" type="datetime-local" name="end" required value="'+esc(existingEnd)+'"></label></div><label>'+(r?'Причина изменения':'Примечание (необязательно)')+'<input class="field" name="note" maxlength="160" '+(r?'required':'')+'></label><p class="note-help">'+(kind==='plan'?'Запланированные часы не начисляются автоматически.':'Введите фактически отработанное время.')+'</p><p id="admin-error" class="dialog-feedback" role="status"></p><button class="primary" type="submit">Сохранить</button></form>';
  openDialog(adminDialog);
 }
 const adminIcons={report:'<path d="M4 19h16M6 16v-5m6 5V5m6 11V8"/>',shifts:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l4 2"/>',menu:'<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8m-8 4h8m-8 4h5"/>',staff:'<circle cx="12" cy="7" r="3"/><path d="M5 21v-2a7 7 0 0 1 14 0v2"/>',history:'<path d="M4 12a8 8 0 1 0 2-5L3 10m0-6v6h6m3-3v5l4 2"/>'};
 function adminPage(){
- const head=heading('08 / УПРАВЛЕНИЕ','Управление','Только для владельца. Изменения цен не меняют существующие заказы.');
- const tabs='<nav class="admin-nav" aria-label="Управление">'+[['report','Отчёты'],['shifts','Смены'],['menu','Меню'],['staff','Сотрудники'],['history','История']].map(([id,label])=>btn('<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round">'+adminIcons[id]+'</svg><span>'+label+'</span>','admin-tab',id,adminTab===id?'chosen':'')).join('')+'</nav>';
+
+ const tabs='<nav class="admin-nav inline-admin-nav" aria-label="Управление">'+[['report','Отчёты'],['shifts','Смены'],['menu','Меню'],['staff','Команда'],['history','История']].map(([id,label])=>btn('<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round">'+adminIcons[id]+'</svg><span>'+label+'</span>','admin-tab',id,adminTab===id?'chosen':'').replace('<button ', '<button aria-current="'+(adminTab===id?'page':'false')+'" ')).join('')+'</nav>';
  if(adminTab==='report')return tabs+analyticsPage();
- if(adminTab==='shifts')return head+tabs+attendancePage()+'<h2 class="cash-shift-heading">Кассовые смены</h2>'+reportPage(true);
+ if(adminTab==='shifts')return tabs+heading('','Смены и табель','')+attendancePage()+'<h2 class="cash-shift-heading">Кассовые смены</h2>'+reportPage(true);
  if(adminTab==='history')return tabs+ordersHistory();
  if(adminTab==='staff'){
   const activeCount=staff.filter(u=>u.active).length;
-  const users=staff.map(u=>'<div class="line admin-list staff-user-card"><div class="staff-user-main"><span class="staff-avatar">'+esc((u.name||'?').slice(0,1).toUpperCase())+'</span><span><strong>'+esc(u.name)+'</strong><small>'+esc(u.login)+'</small></span></div><div class="staff-user-meta"><span class="role-chip role-'+esc(u.role)+'">'+esc(roleLabel[u.role]||u.role)+'</span><span class="status-chip '+(u.active?'is-active':'is-disabled')+'">'+(u.active?'Активен':'Отключён')+'</span></div>'+(u.role!=='owner'?btn('Настроить','staff-edit',u.id,'small'):'')+'</div>').join('');
-  return head+tabs+'<div class="staff-toolbar"><div><strong>Команда ресторана</strong><small>'+activeCount+' активных аккаунтов · доступ выдаёт владелец</small></div>'+btn('＋ Добавить сотрудника','staff-new','','primary admin-add')+'</div><div class="panel staff-list">'+(users||'<p class="empty">'+(staffLoaded?'Нет сотрудников':'Загрузка…')+'</p>')+'</div>';
+  const users=staff.map(u=>'<div class="line admin-list staff-user-card"><div class="staff-user-main"><span class="staff-avatar">'+esc((u.name||'?').slice(0,1).toUpperCase())+'</span><span><strong>'+esc(u.name)+'</strong><small>'+esc(u.login)+'</small></span></div><div class="staff-user-meta"><span class="role-chip role-'+esc(u.role)+'">'+esc(staffRoleText(u.role))+'</span><span class="status-chip '+(u.active?'is-active':'is-disabled')+'">'+(u.active?'Активен':'Отключён')+'</span></div>'+(u.role!=='owner'?btn('Настроить','staff-edit',u.id,'small'):'')+'</div>').join('');
+  return tabs+heading('','Сотрудники','')+'<div class="staff-toolbar"><div><strong>'+activeCount+' / '+staff.length+'</strong><small>Активные аккаунты</small></div>'+btn('＋ Добавить сотрудника','staff-new','','primary admin-add')+'</div><div class="panel staff-list">'+(users||'<p class="empty">'+(staffLoaded?'Нет сотрудников':'Загрузка…')+'</p>')+'</div>';
  }
  const listed=(state.catalog||[]).filter(p=>(adminCat==='all'||p.cat===adminCat)&&(!adminQuery||searchText([p.name,p.nameVi,p.cat,p.sub].join(' ')).includes(searchText(adminQuery))));
- return head+tabs+'<div class="admin-toolbar"><label class="search-wrap"><span aria-hidden="true">⌕</span><input id="admin-search" type="search" placeholder="Найти блюдо" aria-label="Найти блюдо" value="'+esc(adminQuery)+'"></label>'+btn('＋ Добавить блюдо','menu-new','','primary')+'</div><div class="admin-cat-strip" id="admin-categories" aria-label="Категории меню">'+[['all','Все'],...(state.menuGroups||[]).map(c=>[c,c])].map(([id,label])=>btn(esc(label),'admin-category',id,adminCat===id?'chosen':'')).join('')+'</div><p class="catalog-count">'+listed.length+' блюд</p><section class="admin-menu-grid">'+(listed.map(p=>'<div class="line admin-list"><div><strong>'+esc(p.name)+'</strong>'+viLine(p.name,p.nameVi)+'<small>'+esc(p.cat)+' · '+p.variants.filter(v=>v.active!==false).length+' вар. · '+(p.active===false?'Нет в продаже':'В продаже')+'</small></div><div class="admin-actions">'+btn(p.active===false?'Включить':'Стоп-лист','menu-toggle',p.id,'small',busy)+btn('Редактировать','menu-edit',p.id,'small',busy)+'</div></div>').join('')||'<p class="empty">Ничего не найдено</p>')+'</section>';
+ const menuCard=p=>{
+  const variants=p.variants.filter(v=>v.active!==false),prices=variants.map(v=>v.price),enabled=p.active!==false&&variants.length>0;
+  const price=prices.length?money(Math.min(...prices))+(Math.max(...prices)!==Math.min(...prices)?' – '+money(Math.max(...prices)):''):'—';
+  return '<div class="line admin-list admin-menu-card"><div class="admin-menu-ident"><strong>'+esc(p.name)+'</strong>'+viLine(p.name,p.nameVi)+'<small>'+esc(p.cat)+' · '+variants.length+' вар.</small></div><div class="admin-menu-value"><b>'+price+'</b><span class="status-chip '+(enabled?'is-active':'is-disabled')+'">'+(p.active===false?'Стоп-лист':variants.length?'В продаже':'Нет вариантов')+'</span></div><div class="admin-actions">'+btn(p.active===false?'Включить':'Стоп-лист','menu-toggle',p.id,'small',busy)+btn('Редактировать','menu-edit',p.id,'small',busy)+'</div></div>';
+ };
+ return tabs+heading('','Меню','')+'<div class="admin-toolbar"><label class="search-wrap"><span aria-hidden="true">⌕</span><input id="admin-search" type="search" placeholder="Найти блюдо" aria-label="Найти блюдо" value="'+esc(adminQuery)+'"></label>'+btn('＋ Добавить блюдо','menu-new','','primary')+'</div><div class="admin-cat-strip" id="admin-categories" aria-label="Категории меню">'+[['all','Все'],...(state.menuGroups||[]).map(c=>[c,c])].map(([id,label])=>btn(esc(label),'admin-category',id,adminCat===id?'chosen':'')).join('')+'</div><div class="admin-menu-summary"><span>'+listed.length+' блюд</span>'+btn('Настройка скидок','discount-settings-open','','small')+'</div><section class="admin-menu-grid">'+(listed.map(menuCard).join('')||'<p class="empty">Ничего не найдено</p>')+'</section>';
 }
 function variantEditor(v={}){
  return '<div class="admin-variant variant-compact" data-sku="'+esc(v.id||'')+'"><div class="variant-main"><div class="variant-caption"><b>'+esc(v.label||'Основной вариант')+'</b>'+(v.labelVi?'<small>'+esc(v.labelVi)+'</small>':'')+'</div><label class="price-inline">Цена, ₽<input class="field" name="variantPrice" type="number" inputmode="decimal" step="0.01" min="0" max="999999.99" required value="'+(v.price==null?'':v.price/100)+'"></label></div><details class="variant-more" '+(!v.id?'open':'')+'><summary>Название и доступность</summary><div class="variant-details"><label>Вариант (RU)<input class="field" name="variantRu" value="'+esc(v.label||'')+'" maxlength="100" placeholder="600 мл"></label><label>Вариант (VI)<input class="field" name="variantVi" value="'+esc(v.labelVi||'')+'" maxlength="100" placeholder="600 ml"></label><label class="admin-check"><input name="variantActive" type="checkbox" '+(v.active!==false?'checked':'')+'> Доступен</label></div></details></div>';
@@ -677,14 +717,14 @@ async function loadStaff(){
 function staffEditor(id=''){
  const u=staff.find(x=>x.id===id);
  adminDialog.innerHTML='<form id="staff-form" data-id="'+esc(id)+'"><div class="dialog-head"><h2 id="admin-title">'+(u?'Настройка сотрудника':'Новый сотрудник')+'</h2>'+btn('Закрыть','admin-close','','small')+'</div>'+
- (u?'<strong>'+esc(u.name)+'</strong><p class="note-help">'+esc(u.login)+' · '+esc(u.role)+'</p>':'<label>Имя<input name="name" class="field" required maxlength="60"></label><label>Логин<input name="login" class="field" minlength="3" maxlength="30" required></label><label>Роль<select class="field" name="role"><option value="waiter">Официант</option><option value="cashier">Кассир</option><option value="manager">Менеджер</option></select></label>')+
+ (u?'<strong>'+esc(u.name)+'</strong><p class="note-help">'+esc(u.login)+' · '+esc(demoStaffView()?staffRoleText(u.role):u.role)+'</p>':'<label>Имя<input name="name" class="field" required maxlength="60"></label><label>Логин<input name="login" class="field" minlength="3" maxlength="30" required></label>'+(demoStaffView()?'<p class="note-help">Роль · <strong>Касса</strong></p>':'<label>Роль<select class="field" name="role"><option value="waiter">Официант</option><option value="cashier">Кассир</option><option value="manager">Менеджер</option></select></label>'))+
  '<label>'+(u?'Новый пароль (необязательно)':'Пароль (от 8 символов)')+'<input name="password" class="field" type="password" minlength="8" maxlength="128" autocomplete="new-password" '+(u?'':'required')+'></label><label class="admin-check"><input type="checkbox" name="refund" '+(!u||u.refund?'checked':'')+'> Разрешить возврат</label>'+(u?'<label class="admin-check"><input type="checkbox" name="active" '+(u.active?'checked':'')+'> Аккаунт активен</label>':'')+'<p class="dialog-feedback" id="admin-error" role="status"></p><button class="primary" type="submit">Сохранить</button></form>';
  openDialog(adminDialog);
 }
 async function submitStaff(form){
  if(busy||authBusy||pendingMutation||journalForeign||recoveryBroken||!journalReady||!syncReady)return;busy=true;fence();
  try{
-  const e=form.elements,id=form.dataset.id,input=id?{action:'update',id,password:e.password.value,refund:e.refund.checked,active:e.active.checked}:{action:'add',name:e.name.value,login:e.login.value,role:e.role.value,password:e.password.value,refund:e.refund.checked};
+  const e=form.elements,id=form.dataset.id,input=id?{action:'update',id,password:e.password.value,refund:e.refund.checked,active:e.active.checked}:{action:'add',name:e.name.value,login:e.login.value,role:demoStaffView()?'cashier':e.role.value,password:e.password.value,refund:e.refund.checked};
   const actorId=state.actor.id;
   await journal.withExclusive(actorId,async scope=>{
    if(requireJournal(scope,actorId).status!=='empty')return;
@@ -695,19 +735,20 @@ async function submitStaff(form){
 }
 function render(){
  if(!state)return;
- if(view==='admin'&&!owner()||view==='report'&&!canShift())view='floor';authLayout(false);
+ if(view==='admin'&&!owner()||view==='report'&&!canShift())view='more';authLayout(false);
  const oldTable=table;
  const t=state.tables.find(t=>t.id===table)||state.tables[0];
  table=t?.id??null;if(table!==oldTable){selected.clear();newService='here';mobileOrderTab='menu';mobileCashTab='items';}
  if(t)selected=new Set([...selected].filter(id=>t.items.some(i=>i.id===id&&i.kitchen==='sent'&&i.payment==='unpaid')));
  if(tableDialog?.open)tableDialog.querySelector('#table-entries').innerHTML=tableEntries();
  const title=document.querySelector('#workspace-name');if(title)title.textContent=sectionNames[view];
- document.querySelectorAll('[data-view]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.view===view)));
+ const primaryView=view==='floor'?'tables':view==='report'?'cash':['admin','history','more'].includes(view)?'more':view;
+ document.querySelectorAll('[data-view]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.view===primaryView)));
  const search=['menu-search','ticket-search','history-search','admin-search'].includes(document.activeElement?.id)?document.activeElement:null;
  const expanded=new Set([...root.querySelectorAll?.('details[data-keep-open][open]')||[]].map(el=>el.id));
- const offsets=['menu-cats','menu-subs','menu-grid','order-scroll','order-panel','cash-items-panel','admin-categories'].map(id=>{const el=document.querySelector('#'+id);return [id,el?.scrollLeft||0,el?.scrollTop||0];});
- const content=view==='admin'?adminPage():view==='report'?reportPage():view==='tables'?hall():view==='kitchen'?kitchen():view==='history'?ordersHistory():!t?tables()+'<section class="panel empty">Добавьте первый стол в настройках.</section>':view==='cash'?cash(t):floor(t);
- root.innerHTML=recoveryMarkup()+staffWorkBar()+content;
+ const offsets=['menu-cats','menu-subs','menu-grid','order-scroll','order-panel','cash-items-panel','admin-categories','report-chart-scroll'].map(id=>{const el=document.querySelector('#'+id);return [id,el?.scrollLeft||0,el?.scrollTop||0];});
+ const content=view==='more'?morePage():view==='admin'?adminPage():view==='report'?reportPage():view==='tables'?hall():view==='kitchen'?kitchen():view==='history'?ordersHistory():!t?tables()+'<section class="panel empty">Добавьте первый стол в настройках.</section>':view==='cash'?cash(t):floor(t);
+ root.innerHTML=recoveryMarkup()+(view==='admin'?'<div class="subpage-back"><button type="button" data-view="more" class="small">‹ Ещё</button></div>':view==='history'?'<div class="subpage-back"><button type="button" data-view="more" class="small">‹ Ещё</button></div>':view==='report'?'<div class="subpage-back"><button type="button" data-view="cash" class="small">‹ Касса</button></div>':'')+content;
  for(const id of expanded){const el=document.querySelector('#'+id);if(el)el.open=true;}
  for(const [id,x,y] of offsets){const el=document.querySelector('#'+id);if(el){el.scrollLeft=x;el.scrollTop=y;}}
  if(search){const input=document.querySelector('#'+search.id);input?.focus({preventScroll:true});if(input&&Number.isInteger(search.selectionStart))input.setSelectionRange(search.selectionStart,search.selectionEnd);}
@@ -779,7 +820,7 @@ function orderActions(mode='choose'){
   const items=t.items.filter(i=>i.kitchen==='sent'&&i.payment==='unpaid'),seen={};
   body+='<form id="order-operation" data-mode="cancel" data-table="'+t.id+'" data-order="'+esc(t.orderId)+'"><p class="note-help">Отмените только неоплаченные отправленные порции. Для кухни будет создан талон отмены.</p><div class="bulk-toolbar">'+btn('Выбрать всё','cancel-select','all','small')+btn('Снять выбор','cancel-select','none','small')+'<small id="cancel-count">0 / '+items.length+'</small></div><div class="operation-items compact-pick">'+items.map(i=>'<label class="line choice"><input type="checkbox" name="cancelUnit" value="'+esc(i.id)+'"><span><b>'+esc(i.name)+'</b>'+viLine(i.name,i.nameVi)+'<small>Порция №'+(seen[i.name]=(seen[i.name]||0)+1)+' · '+serviceName(i.service)+'</small>'+(i.note?'<small>'+esc(i.note)+'</small>':'')+'</span><b>'+money(i.price)+'</b></label>').join('')+'</div><label>Причина отмены<input class="field" name="reason" minlength="1" maxlength="120" required placeholder="Например, гость отказался"></label><p class="dialog-feedback" id="admin-error"></p><button class="primary" type="submit" disabled>Отменить выбранное</button></form>';
  }
- adminDialog.innerHTML='<div class="dialog-head"><h2>'+title+'</h2>'+btn('Закрыть','admin-close','','small')+'</div>'+body;
+ adminDialog.innerHTML='<div class="dialog-head"><h2 id="admin-title">'+title+'</h2>'+btn('Закрыть','admin-close','','small')+'</div>'+body;
  openDialog(adminDialog);
 }
 function updateCancel(form){
@@ -971,7 +1012,7 @@ async function refresh(force=false){
   const prior=state,wasReady=syncReady,changed=!prior||!sameActor(prior,next)||next.instance!==prior.instance||next.version!==prior.version;
   if(prior&&changed){
    const closed=closeMutationDialogs();selected.clear();reconcileArmed=false;
-   if(!sameActor(prior,next)||next.instance!==prior.instance){if(receipt?.open)receipt.close();staff=[];staffLoaded=false;analyticsCustom=null;appliedDates=null;analyticsPeriod='day';}
+   if(!sameActor(prior,next)||next.instance!==prior.instance){clearToast();if(receipt?.open)receipt.close();staff=[];staffLoaded=false;analyticsCustom=null;appliedDates=null;analyticsPeriod='day';}
    if(closed)flash('Данные изменились. Откройте окно заново.');
    customSerial++;customPending=false;customAttempt='';
   }
@@ -1047,12 +1088,13 @@ document.addEventListener('change',e=>{
  render();root.querySelector('[data-unit="'+id+'"]')?.focus();});
 document.addEventListener('click',e=>{
  const b=e.target.closest('button');if(!b)return;
- if(b.dataset.view){if(b.dataset.view==='admin'&&!owner())return;view=b.dataset.view;history.replaceState(null,'','#'+view);render();if(view==='admin'&&adminTab==='staff')loadStaff();return;}
+ if(b.dataset.view){if(!state||!Object.hasOwn(sectionNames,b.dataset.view)||b.dataset.view==='admin'&&!owner()||b.dataset.view==='report'&&!canShift())return;view=b.dataset.view;history.replaceState(null,'','#'+view);render();globalThis.window?.scrollTo?.(0,0);if(view==='admin'&&['staff','shifts'].includes(adminTab))loadStaff();return;}
  const {action,id}=b.dataset;
  if(action==='mutation-retry'){void retryPendingMutation();return;}
  if(action==='mutation-reconcile'){void reconcilePending();return;}
  if(cancelStaleDialog(b))return;
  if(action==='logout'){logout();return;}
+ if(action==='admin-open'&&owner()&&['report','menu','staff','shifts','history'].includes(id)){adminTab=id;view='admin';history.replaceState(null,'','#admin');render();globalThis.window?.scrollTo?.(0,0);if(['staff','shifts'].includes(id))loadStaff();return;}
  if(b.dataset.demoMode){publicDemoLogin(b.dataset.demoMode);return;}
  if(action==='discount-open'){discountDialog(id);return;}
  if(action==='discount-settings-open'&&owner()){discountSettings();return;}
@@ -1071,7 +1113,7 @@ document.addEventListener('click',e=>{
  }
  if(action==='order-actions'){orderActions();return;}
  if(action==='order-op'){orderActions(id);return;}
- if(action==='attendance-self'){if(!id)op({action:'attendance-start'}).then(ok=>{if(ok)flash('Рабочая смена начата');});else{adminDialog.innerHTML='<div class="dialog-head"><h2>Завершить рабочую смену?</h2>'+btn('Отмена','admin-close','','small')+'</div><p>Время окончания сохранится в табеле.</p><p id="admin-error" class="dialog-feedback"></p>'+btn('Завершить','attendance-end-confirm',id,'primary');openDialog(adminDialog);}return;}
+ if(action==='attendance-self'){if(!id)op({action:'attendance-start'}).then(ok=>{if(ok)flash('Рабочая смена начата');});else{adminDialog.innerHTML='<div class="dialog-head"><h2 id="admin-title">Завершить рабочую смену?</h2>'+btn('Отмена','admin-close','','small')+'</div><p>Время окончания сохранится в табеле.</p><p id="admin-error" class="dialog-feedback"></p>'+btn('Завершить','attendance-end-confirm',id,'primary');openDialog(adminDialog);}return;}
  if(action==='attendance-end-confirm'){op({action:'attendance-end',id}).then(ok=>{if(ok){adminDialog.close();flash('Рабочая смена завершена');}});return;}
  if(action==='attendance-month'&&owner()){attendanceMonth=monthAdd(attendanceMonth,Number(id));render();return;}
  if(action==='attendance-new'&&owner()){if(!staffLoaded)loadStaff().then(()=>attendanceEditor(id));else attendanceEditor(id);return;}
@@ -1088,7 +1130,7 @@ document.addEventListener('click',e=>{
  if(action==='shift-date-clear'){shiftDate='';render();return;}
  if(action==='analytics-period'&&owner()&&['day','week','month'].includes(id)){analyticsPeriod=id;customSerial++;customPending=false;render();return;}
  if(action==='admin-category'&&owner()){adminCat=id;render();return;}
- if(action==='admin-tab'&&owner()){adminTab=id;render();if(id==='staff'||id==='shifts')loadStaff();}
+ if(action==='admin-tab'&&owner()){adminTab=id;render();globalThis.window?.scrollTo?.(0,0);if(id==='staff'||id==='shifts')loadStaff();}
  if(action==='admin-close')adminDialog.close();
  if(action==='menu-new'&&owner())menuEditor();
  if(action==='menu-edit'&&owner())menuEditor(id);
@@ -1114,8 +1156,8 @@ document.addEventListener('click',e=>{
  if(action==='hall-filter'){hallFilter=id;render();return;}
  if(action==='order-mobile-tab'){mobileOrderTab=id;render();return;}
  if(action==='cash-mobile-tab'){mobileCashTab=id;render();return;}
- if(action==='hall-open'){table=Number(id);view='floor';selected.clear();newService='here';mobileOrderTab='menu';mobileCashTab='items';history.replaceState(null,'','#floor');render();}
- if(action==='go-cash'){view='cash';selected.clear();mobileCashTab='items';history.replaceState(null,'','#cash');render();}
+ if(action==='hall-open'){table=Number(id);view='floor';selected.clear();newService='here';mobileOrderTab='menu';mobileCashTab='items';history.replaceState(null,'','#floor');render();globalThis.window?.scrollTo?.(0,0);}
+ if(action==='go-cash'){view='cash';selected.clear();mobileCashTab='items';history.replaceState(null,'','#cash');render();globalThis.window?.scrollTo?.(0,0);}
  if(action==='table'){table=Number(id);selected.clear();newService='here';mobileOrderTab='menu';mobileCashTab='items';if(tableDialog?.open)tableDialog.close();render();}
  if(action==='table-picker'||action==='table-manage')showTables(action==='table-manage');
  if(action==='table-close')tableDialog.close();
